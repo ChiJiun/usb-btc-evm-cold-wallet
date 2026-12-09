@@ -13,7 +13,7 @@ dependencies = [
   "embit==0.8.0",
   "eth-account==0.14.0",
   "rlp==5.0.0",
-  "cryptography==50.0.2",
+  "cryptography==51.0.1",
 ]
 
 [project.optional-dependencies]
