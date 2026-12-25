@@ -146,6 +146,9 @@ usb-cold-wallet --vault /offline/wallet.vault export-watch-only \
   --count 3 --out /transport/watch-only.json
 ```
 
+On the Live USB appliance there is no shell: use Console menu option 8, which runs this
+same export and writes `watch-only.json` to `TX_TRANSFER`.
+
 On the online PC (no vault, mnemonic or signing dependencies to unlock):
 
 ```bash
