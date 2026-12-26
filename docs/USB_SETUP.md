@@ -1,220 +1,125 @@
-# USB 製作與使用指南
+# 單 USB 製作與使用手冊（測試網）
 
-> **開發中的實際冷錢包產品；目前僅以測試網進行驗證。尚未通過實體 USB 安全驗收，請勿存放真實資產。**
+> **僅供 Bitcoin testnet 與 Ethereum Sepolia 測試。尚未通過實體 USB 安全驗收，請勿存放真實資產。**
 
-## 需要什麼
+整個流程只用一支 USB：平常在 Windows 使用 Companion 建立交易，簽署時從同一支 USB 開機進入離線系統。
 
-- **USB-A / Cold Wallet USB**：建議 8 GB 以上。會被完整刷寫成開機映像。
-- **USB-B / Transaction Transfer USB**：另一支 USB，只交換 unsigned / signed transaction；FAT32，Volume Label 設為 `TX_TRANSFER`。操作時只能插入一支此 label 的裝置。
-- **x86_64 UEFI 電腦**：作為真正的離線簽署電腦。
-- **另一台連網電腦**：watch-only、建立 unsigned transaction、廣播 signed transaction。
-- 紙本或金屬 recovery backup。
+## 需要準備
 
-USB-A 映像有兩個 GPT partition：
+- 一支可清空的 USB（8 GB 以上），刷寫會清除全部資料。
+- x86_64、可從 USB 以 UEFI 開機的電腦。映像沒有 Secure Boot 簽章，必要時需由你自行在韌體停用 Secure Boot。
+- 紙和筆。需要抄寫：24 個助記詞、第一個 BTC 地址、Sepolia 地址、政策 SHA256。
 
-1. `USBCOLD_EFI`：UEFI bootloader + kernel/initramfs。
-2. `COLD_VAULT`：只保存 AES-256-GCM 加密後的 `wallet.vault`。
+映像有三個 GPT 分割區：
 
-Linux root filesystem 位於 RAM，不使用持久 root partition。
+| 分割區 | 用途 | Windows 是否顯示 |
+| --- | --- | --- |
+| `USBCOLD_EFI` | 開機程式與離線系統 | 否 |
+| `COLD_VAULT` | 只存加密的 `wallet.vault` 與 `wallet.vault.policy` | 否 |
+| `TX_TRANSFER` | Companion、公開帳戶與交易檔 | 是 |
 
-## 1. 建置 image
+Windows 隱藏分割區只是避免誤觸，不是防寫；有管理員權限的惡意程式仍可改寫整支 USB。
 
-完整建置說明見 [BUILD.md](BUILD.md)。
+## 1. 取得映像並調整容量
 
-```bash
-make prepare-sources
-make image
-make verify
-```
+1. 從同一個成功的 CI run 下載 `testnet-only-NOT-A-RELEASE-usb-cold-wallet` 與 `Windows-Portable-Companion-unsigned`，或依 [BUILD.md](BUILD.md) 自行建置。
+2. 核對 `usb-cold-wallet.img` 與 `USBColdCompanion.exe` 的 SHA-256。
+3. 映像是固定大小，**直接刷到較大的 USB 會因 GPT 備份表位置不符而被離線系統拒絕**。先依 USB 的實際位元組容量產生刷寫檔：
 
-成功後：
+   ```powershell
+   python -m scripts.prepare_usb_capacity_image usb-cold-wallet.img prepared.img --capacity-bytes 31457280000 --expected-sha256 <映像的 SHA-256>
+   ```
 
-```
-build/output/images/usb-cold-wallet.img
-build/output/images/usb-cold-wallet.img.sha256
-```
+   ```powershell
+   python scripts/verify_image.py prepared.img
+   ```
 
-刷寫前再次驗證：
+   `31457280000` 是範例，請換成你的 USB 容量。
 
-```bash
-cd build/output/images
-sha256sum -c usb-cold-wallet.img.sha256
-```
+## 2. 刷寫
 
-## 2. 刷寫 USB-A
+用能顯示目標裝置名稱與容量的工具刷寫 `prepared.img`，刷寫前核對裝置，完成後做讀回驗證。本專案不提供自動刷寫指令。
 
-這一步會清除目標 USB 的所有資料。建議使用能顯示來源 image 與目標 removable device 的圖形工具，例如 Raspberry Pi Imager / balenaEtcher，避免手動選錯磁碟。
+接著把核對過的 `USBColdCompanion.exe` 複製到 `TX_TRANSFER` 的 `COMPANION` 資料夾。
 
-目前 repository **不自動執行 destructive flash command**。
+## 3. 第一次離線開機
 
-刷完後，不要在日常連網電腦上建立或解鎖 wallet。
+1. 完全關機，拔掉網路線與其他 USB 儲存裝置，從 UEFI 選單選這支 USB。
+2. 畫面會列出安全檢查。只要有一項 `FAIL`，系統就進入 lockdown，只能關機；請把畫面內容記下來再排查，不要繞過。
+3. 每個操作結束後畫面會停住，抄完需要的內容再按 Enter；按下後畫面會清空。
+4. 等待輸入超過 10 分鐘（抄寫或輸入助記詞時為 30 分鐘）會自動取消並鎖定錢包，重新選一次選項即可。
 
-## 3. 準備 USB-B
+依序操作：
 
-將另一支、**與 USB-A 不同的實體裝置**格式化 FAT32，Volume Label 設為：
+| 選項 | 動作 | 要抄在紙上的內容 |
+| --- | --- | --- |
+| `1` | 建立錢包，設定至少 12 個字元的密碼 | 24 個助記詞（不要拍照） |
+| `2` | 顯示公開地址 | 第一個 BTC 地址與 Sepolia 地址，紙本復原時兩個都要核對 |
+| `7` | 建立加密的簽署政策；先輸入錢包密碼，再輸入兩次政策密碼（可相同） | `POLICY SHA256`，64 個字元 |
+| `8` | 把公開帳戶匯出為 `TX_TRANSFER/watch-only.json` | |
+| `6` | 關機 | |
 
-```
-TX_TRANSFER
-```
+「Optional BIP39 passphrase」沒有使用就直接按 Enter。若有使用，每次都必須輸入相同內容，忘記就無法取回錢包。
 
-簽署時只允許接上一支 `TX_TRANSFER`。若出現多個同名裝置、來源與 boot USB 相同、不是 VFAT，或 mount source/options 不符，系統會 fail closed，不會猜測應使用哪支 USB。
+`watch-only.json` 已存在時不會覆寫，要重新匯出請先在 Windows 刪除舊檔。
 
-只允許以下類型資料出現在 USB-B：
+## 4. 在 Windows 建立交易
 
-- 公開 watch-only 資訊
-- Bitcoin testnet unsigned PSBT
-- Sepolia unsigned transaction JSON
-- Issue #5 定義的 integrity-checked `btc-request` / `evm-request` JSON envelope
-- signed PSBT / signed raw transaction / signed exchange envelope
+1. 執行 `TX_TRANSFER\COMPANION\USBColdCompanion.exe`，匯入 `watch-only.json`。
+2. 核對畫面的地址與紙本相同，再領取測試幣。
+3. 更新餘額，輸入收款地址、金額與費用上限，建立交易。
+4. 核對摘要後下載待簽檔，複製到 `TX_TRANSFER` 根目錄或 `TRANSACTIONS` 資料夾。**待簽檔請保留到交易完成**，回來驗證簽章時還要用。
+5. 把收款地址、金額抄下來。BTC 另外抄費用（sats）與找零索引。離線系統會要求你獨立輸入，不能只相信交易檔。
+6. 安全退出 USB，關機。
 
-**禁止放入：**
+離線系統輸入的是最小單位：1 ETH = 10^18 wei，1 BTC = 10^8 sats。
 
-- BIP39 mnemonic
-- BIP39 passphrase
-- `wallet.vault`
-- private key / WIF
-- Debug dump 或記憶體內容
+## 5. 離線簽署
 
-## 4. Boot offline signer
+從 USB 開機，選 `3`（Sepolia ETH）或 `4`（BTC testnet）：
 
-1. 電腦完全關機。
-2. 拔除 Ethernet。
-3. 在 firmware/UEFI 停用 Wi-Fi、Bluetooth、PXE/network boot（硬體允許時）。
-4. 插入 USB-A。
-5. 從 UEFI boot menu 啟動 USB-A。
+1. 選擇待簽檔。
+2. 輸入第 4 節抄下的收款地址與金額；BTC 另需最高手續費與找零索引（沒有找零就按 Enter）。
+3. 輸入紙本上的政策 SHA256。
+4. 輸入錢包密碼、BIP39 passphrase、政策密碼。
+5. 核對畫面的完整地址、金額與費用，再照提示輸入確認文字。不在通訊錄的收款人會多一次 `UNVERIFIED RECIPIENT` 確認。
 
-Production kernel config 明確設定：
+已簽檔會寫在待簽檔旁邊，檔名結尾是 `.signed.json`。選 `6` 關機。
 
-```
-# CONFIG_NET is not set
-```
+任何一項不符都會拒簽，不會產生已簽檔。
 
-因此不是「Wi-Fi 關掉」而已：Buildroot 改用 **devtmpfs-only** 裝置管理，不使用會強制開啟 `CONFIG_NET` 的 `mdev` 模式。建置時必須以最終 Kernel `.config`（而非只看輸入設定）確認 networking subsystem 確實未編入；若檢查失敗即拒絕產出合格映像。
+## 6. 回 Windows 驗證並廣播
 
-系統啟動後會直接進入 `usb-wallet-console`，不提供一般 getty/login 作為正常操作介面。
+1. 開啟 Companion，重新匯入 `watch-only.json`。
+2. 選擇第 4 節的**待簽檔**，按「恢復待簽交易」。
+3. 核對摘要，選擇 `.signed.json` 驗證簽章。
+4. 按「確認廣播」，記下 Tx Hash／TxID，再查詢狀態。逾時或結果不明時只查詢，不要重送。
 
-Console 會顯示啟動安全稽核：
+詳細行為與限制見 [ONLINE_COMPANION.md](ONLINE_COMPANION.md)。
 
-- network stack 必須不存在；
-- swap 必須為空；
-- `/` 必須是 RAM-backed `rootfs` / `tmpfs`；
-- boot partition 與 `COLD_VAULT` 必須各自能由固定 GPT PARTUUID 唯一定位；
-- 兩者必須透過 sysfs 驗證屬於同一個 block-device parent；
-- `COLD_VAULT` 必須從已驗證的確切 device source，以 `rw,noexec,nodev,nosuid,sync` 掛載；
-- 不得存在其他 writable non-memory filesystem。
+## 7. 復原與政策維護
 
-因此同時插入兩支由同一 image clone 出來的 Cold Wallet USB 會因 PARTUUID 重複而進入 lockdown，避免把 vault 寫到錯誤裝置。
+**從紙本復原（選項 `9`）：** 只在沒有 `wallet.vault` 的 USB 上執行，例如重新刷寫之後。輸入紙本上的第一個 BTC 地址、Sepolia 地址與助記詞；兩個地址都相符才會寫入。政策不會一起復原，必須重新執行 `7` 並抄下新的 SHA256。
 
-若任何檢查為 `FAIL`，系統會建立 `/run/usb-wallet/lockdown`，Console 直接停用建立錢包與簽章功能，只允許關機；不是只顯示警告。
+**檢視或變更政策（選項 `10`）：** 可以查看限額、修改單項限額，或加入已離線核對的收款地址。每次變更都會產生**新的** SHA256，請更新紙本並劃掉舊值；舊的 SHA256 會被拒簽。
 
-## 5. 第一次建立測試錢包
+政策密碼或紙本 SHA256 遺失時無法繼續簽署，需要重新刷寫後從紙本復原。
 
-選：
+## 常見問題
 
-```
-1) Create encrypted TESTNET wallet
-```
-
-程式會：
-
-1. 從 offline OS CSPRNG 取得 entropy。
-2. 產生 24-word BIP39 mnemonic。
-3. 要求你手抄 recovery words。
-4. 要求確認最後一個 word。
-5. 用 scrypt 衍生 vault encryption key。
-6. 使用 AES-256-GCM 加密 mnemonic。
-7. 只把 encrypted `wallet.vault` 寫到 `COLD_VAULT`。
-
-**紙本 backup 必須獨立存在。USB-A 壞掉或重新刷 image 時，COLD_VAULT 可能遺失。**
-
-### 5-1. 首次建立離線簽署政策（必要）
-
-在 Console 選「7) Initialize encrypted offline signing policy」，輸入錢包密碼並核對離線確認提示。系統建立 COLD_VAULT/wallet.vault.policy 加密政策後會印出目前檔案的 SHA-256。
-
-**將完整 64 字元 SHA-256 抄在獨立紙本上。** 每次 BTC／EVM 離線簽署，都需要從這份紙本抄錄目前雜湊；絕不能直接讀取 USB 中的政策檔來取得可信錨點。更新政策後應重新獨立記錄新雜湊，缺少政策或雜湊時必須拒簽。
-
-## 6. 匯出公開資訊
-
-Console 選：
-
-```
-2) Show public BTC testnet + Sepolia addresses
-```
-
-這只會顯示：
-
-- Bitcoin testnet BIP84 receive addresses
-- Bitcoin account tpub
-- Sepolia address
-
-這些資料可以轉移到連網電腦。不要轉移 vault。
-
-要給 Windows Companion 匯入時，Console 選：
-
-```
-8) Export PUBLIC watch-only account to TX_TRANSFER (for Windows Companion)
-```
-
-輸入錢包密碼並確認後，會在 `TX_TRANSFER` 建立 `watch-only.json`（BTC testnet 收款地址、account tpub 與 Sepolia 地址的 `watch-only` envelope）。檔案以 create-only 方式寫入，已存在時拒絕覆寫，需要重新匯出時請先在 Windows 刪除舊檔。tpub 不是秘密，但會暴露帳戶的交易紀錄；匯入後仍要在兩台機器核對完整地址。
-
-## 7. Bitcoin testnet 簽署
-
-在線上 watch-only wallet 建立 PSBT，存為例如：
-
-```
-unsigned.psbt
-```
-
-放進 USB-B，插到 offline signer，Console 選：
-
-```
-4) Sign Bitcoin testnet PSBT
-```
-
-需要**獨立輸入**：
-
-- 紙本記錄的目前離線政策 SHA-256
-- 預期 recipient testnet address
-- 預期 satoshi amount
-- 最大可接受 fee
-- 預期 change index（若有 change）
-
-程式會拒絕不屬於已知 BIP84 wallet input、未知 output、fee 超標或不相符的 recipient/amount。
-
-## 8. Sepolia 簽署
-
-在 online computer 建立 type-2 EIP-1559 JSON，放入 USB-B，Console 選：
-
-```
-3) Sign Sepolia native ETH transaction
-```
-
-需要獨立輸入 recipient、value in wei，以及紙本記錄的目前離線政策 SHA-256。
-
-目前會拒絕：
-
-- 非 Sepolia chainId
-- legacy transaction
-- contract calldata
-- ERC-20
-- access list
-- 非 21,000 gas native transfer
-- recipient/value 不符
-
-## 9. 結束 session
-
-簽名完成後：
-
-1. 將 signed transaction 留在 USB-B。
-2. Console 選 Power off。
-3. 等電腦完全關機後再移除 USB-A。
-4. USB-B 回到 online computer 廣播。
+| 現象 | 原因與處理 |
+| --- | --- |
+| `LOCKDOWN` | 安全檢查未通過。看上方的 `FAIL`；常見原因是插了另一支相同映像的 USB，或刷寫時沒有先調整容量 |
+| `TX_TRANSFER unavailable or ambiguous` | 找不到交換分割區，或同時有多個。只保留這支 USB，選 `5` 重新掃描 |
+| `No matching transfer file` | 待簽檔不在根目錄或 `TRANSACTIONS`，或副檔名不是 `.json`／`.psbt` |
+| 已簽檔已存在 | 不會覆寫。先在 Windows 確認並移走舊的 `.signed.json` |
+| Companion 顯示沒有待簽交易 | 先完成第 6 節步驟 2 |
 
 ## 重要限制
 
-- 普通 USB 沒有 Secure Element，解鎖後 private key 會存在 offline PC RAM。
-- 現階段沒有 Secure Boot。
-- Image build 已加入 deterministic metadata、兩次 clean build 與 QEMU/OVMF 開機檢查。各交付版本必須以其自身 CI 成果判斷；實體 USB 驗收另由 Issue #43 追蹤。
-- USB-B 是不可信輸入，parser 仍需 fuzzing。
-- 本分支已相容 Issue #5 / PR #11 的 bounded integrity request envelope。Appliance 的 EVM `.json` 一律交給 `--request` 嚴格 envelope parser；BTC `.json` 走 `--request`、`.psbt` 才走 legacy PSBT。Appliance 不會先讀一次 USB 內容再交給 CLI 重讀，以避免惡意 USB 在兩次讀取間換內容。legacy Sepolia raw JSON 仍可由 CLI 明確使用 `--tx`，但不再由 appliance 自動判斷。SHA-256 envelope 只提供完整性檢查，不是來源認證。
-- 主網與 token/contract signing 都尚未開放。
+- 一般 USB 沒有 Secure Element；解鎖期間私鑰會在這台電腦的記憶體內。
+- 沒有 Secure Boot 或防回滾。惡意的 Windows 可以改寫開機映像，也可以把整支 USB 還原成舊內容。
+- `TX_TRANSFER` 上的交易檔與公開帳戶會透露交易紀錄。絕不可放入助記詞、passphrase、`wallet.vault` 或私鑰。
+- 待簽檔的 SHA-256 只檢查完整性，不能證明來源；授權只來自你在離線畫面的核對。
+- 主網、ERC-20、合約呼叫與盲簽都不支援。
+- 使用獨立交換 USB 的舊流程見 [PHYSICAL_TWO_USB_TESTNET_CHECKLIST.md](PHYSICAL_TWO_USB_TESTNET_CHECKLIST.md)。

@@ -22,9 +22,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools cpio python3-venv
           python3 -m venv venv
           venv/bin/pip install -q --require-hashes -r requirements/ci.lock
-      - run: PYTHONPATH=src venv/bin/python -m pytest -q tests/test_appliance_mount.py tests/test_live_appliance_runtime.py tests/test_policy_security.py tests/test_policy.py tests/test_recovery_exchange.py tests/test_exchange_compat.py tests/test_image_scaffold.py tests/test_companion.py tests/test_companion_btc.py
       - name: Overlay new Python on the old image and drive it
-        if: always()
         run: |
           site=overlay/usr/lib/python3.14/site-packages/usb_cold_wallet
           mkdir -p "$site" shim
@@ -34,4 +32,21 @@ jobs:
           (cd overlay && find . | cpio -o -H newc -R 0:0) > overlay.cpio
           printf '#!/bin/sh\nexec /usr/bin/qemu-system-x86_64 "$@" -initrd %s\n' "$PWD/overlay.cpio" > shim/qemu-system-x86_64
           chmod +x shim/qemu-system-x86_64
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           time PATH="$PWD/shim:$PATH" venv/bin/python scripts/verify_guest_signing.py
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install -q --require-hashes -r requirements/ci.lock
+          python -m pip install -q --no-deps --no-build-isolation -e .
+      - run: python -m pytest $(ls tests/test_*.py | awk 'NR % 3 == ${{ matrix.shard }}')

@@ -40,9 +40,11 @@ Prepare **a USB drive you can erase (16 GB or more recommended)**, a computer th
 
 After setup, daily account viewing uses the Windows Companion; only spending requires rebooting into the USB signer. The complete planned release places the **Live OS, encrypted vault, transaction exchange area, and Windows portable app** on a single USB, with no separate Python/Node installation.
 
-### B. Development build available today
+### B. Development build available today (testnet)
 
-The `main` branch has no fully integrated, physically accepted single-USB release image. Buildroot boot, isolation and image construction remain under [PR #7](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/7); use its current branch/CI instructions, **not obsolete PR #9 commands or QEMU results as proof of hardware acceptance**. The current development design uses a signer USB plus a separate exchange USB. Single-USB exchange and Windows integration remain [#37](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/37). The standalone Windows executable in [PR #50](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/50) passed real GitHub Windows-runner startup/API smoke but remains under review and is not bundled with the single-USB image.
+There is no formal release. CI on `main` produces a single-USB testnet image that is built twice independently and booted in an emulator, plus the portable Windows Companion. See the **[single-USB setup guide](docs/USB_SETUP.md)** (Traditional Chinese) for obtaining, flashing and using them.
+
+Booting from a physical USB and real testnet transfers are still awaiting acceptance ([#43](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/43)); emulator results are not hardware acceptance.
 
 ## How one USB drive works
 
@@ -155,10 +157,10 @@ The `main` branch contains **testnet development code**, not a fully accepted US
 | Module | Merged code | Integration/acceptance still pending |
 | --- | --- | --- |
 | **Signing core** | BTC testnet BIP84/PSBT v0, Sepolia EIP-1559, encrypted vault and security tests | BTC/ETH mainnet, ERC-20 and advanced contracts disabled |
-| **Online Companion** | BTC/Sepolia watch-only, transaction preparation, signed-result verification and manual broadcast ([PR #26](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/26)) | Windows EXE [PR #50](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/50) under review; no single-USB integration |
+| **Online Companion** | BTC/Sepolia watch-only, transaction preparation, signed-result verification and manual broadcast ([PR #26](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/26)) | Windows EXE merged in [PR #50](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/50); a reboot can resume from the exported request file, physical cross-boot not yet accepted |
 | **Offline GUI/policy/session** | Review/signing GUI, policy and attended lock/session modules ([PR #40](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/40), [PR #28](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/28), [PR #29](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/29)) | Real USB boot-to-GUI and failure acceptance |
 | **USB/QR** | Paper recovery, USB exchange, QR and integration tests ([PR #11](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/11), [PR #27](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/27), [PR #42](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/42), [PR #49](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/49)) | Physical single-USB cross-boot, two-camera E2E, standard UR interoperability |
-| **Live USB/MetaMask** | Buildroot development branch; MetaMask native QR adapter merged in [PR #31](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/31) | Live USB [PR #7](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/7) and optional Snap [PR #30](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/30) open; physical acceptance pending |
+| **Live USB** | Single-USB Buildroot image with a text menu for wallet creation/paper restore, policy, public export and BTC/Sepolia signing; built twice independently and booted in an emulator by CI | Physical USB boot, power loss and real testnet transfers ([#43](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/43)) |
 
 **Green CI does not imply physical USB safety or mainnet readiness.** Beta/RC/v1.0 releases follow evidence-based gates in [Release Roadmap #47](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/47) and [#24](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/24).
 

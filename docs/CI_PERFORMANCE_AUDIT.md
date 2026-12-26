@@ -72,7 +72,7 @@ Lead Time（推論，含映像變更、Review 與 CI 平行、2 次 Push）：A 
 | main Push | 依 `before` 比較 | 依變更 | 選中即執行，不被後續合併取消 | 必須全部符合 |
 | workflow_dispatch／未知事件 | 完整 | 全部 | 執行 | 必須全部符合 |
 | schedule | 依賴稽核 | 依賴／Node 稽核 | 不執行 | 必須全部符合 |
-| Release | main 目前沒有 Release Workflow（見 #57）；本 PR 不放寬任何 Release 門檻 | | | |
+| Release | `release.yml`／`release-finalize.yml` 由維護者手動啟動（見 #57），不由 PR 觸發 | | | |
 
 ## 未做的方案與原因
 

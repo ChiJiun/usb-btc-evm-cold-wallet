@@ -97,7 +97,8 @@ class Guest:
             stale.unlink(missing_ok=True)
         with self.log.open("wb") as log:
             self.process = subprocess.Popen([
-                "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-smp", "2",
+                "qemu-system-x86_64", "-machine", "q35", "-accel", "kvm", "-accel", "tcg",
+                "-cpu", "max", "-smp", "2",
                 "-m", "1536", "-display", "none", "-vga", "std", "-monitor", "none", "-net", "none",
                 "-no-reboot", "-serial", f"file:{self.serial}",
                 "-qmp", f"unix:{socket_path},server=on,wait=off", "-device", "qemu-xhci,id=xhci",

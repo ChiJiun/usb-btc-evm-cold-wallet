@@ -30,7 +30,7 @@
 | PR #7 `buildroot-external/configs/usb_wallet_x86_64_defconfig`、`linux.config` | initramfs 及 `CONFIG_NET=n` 的冷端配置；不捆綁 Tails/Tor/Browser | 需在**最終編譯出的** kernel config、initramfs、可載入 modules 及 QEMU/OVMF 中驗證；在 #7 合併前不能當主線正式能力 |
 | PR #7 `S01airgap`、`identify_media.py`、`gui.runtime_audit` | boot/vault GPT 與分割區來源一致性、固定 mount flags、fail-closed lockdown 的設計 | 需要檢查開機時序、交換媒體異常與 runtime mount recheck，重複來源、拔除、隨時換媒體的實體測試屬 #43 |
 | `src/usb_cold_wallet/vault.py`（#49） | scrypt/AES-GCM 的加密助記詞容器；新建檔採臨時檔、`fsync`、atomic no-replace，保留已存在檔案 | 沒有 Vault rollback/replay 抵抗；GitHub FAT32 loop filesystem 驗證不等於實體 USB 掉電耐受 |
-| `src/usb_cold_wallet/policy.py` | 政策以加密 ciphertext 保存，簽署前須驗證獨立 SHA-256 anchor | `save_profile` 使用 `os.replace`，沒有和 #49 同等的 parent-dir `fsync`／完整掉電恢復驗收；更新後的最新版本與 anchor 需靠可信外部記錄。此項不得稱為已驗收的可靠持久化 |
+| `src/usb_cold_wallet/policy.py` | 政策以加密 ciphertext 保存，簽署前須驗證獨立 SHA-256 anchor | `save_profile` 寫入後會 `fsync` 檔案與上層目錄，但沒有實體掉電恢復驗收；更新後的最新版本與 anchor 需靠可信外部記錄。此項不得稱為已驗收的可靠持久化 |
 | `TX_TRANSFER`（單 USB 或獨立交換媒體） | JSON 輸入與已簽回覆受格式／路徑核對；#49 已完成 FAT32 loop-backed 的檔案系統驗證 | 地址、金額、已簽交易等**非助記詞但具隱私敏感性**的資料可持久留存；不保證 secure deletion、實體控制器 flush 或 boot image 完整性 |
 
 **界線**：#49 專屬 VFAT CI 已實際掛載 Linux FAT32 image 並重新掛載驗證，仍沒有在 PR #7 的 Buildroot Python runtime 或真實 USB／物理斷電上執行。上述「已存在」指的是原始碼或 CI 的設計／測試證據，不能替代 #43 的實體驗收。
