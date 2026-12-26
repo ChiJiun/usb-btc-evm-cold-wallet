@@ -5,7 +5,7 @@ import base64
 from unittest.mock import patch
 
 import pytest
-from embit import script, transaction
+from embit import psbt, script, transaction
 
 from usb_cold_wallet.btc import _read_psbt, _validate_raw_psbt
 
@@ -91,3 +91,17 @@ def test_noncanonical_unsigned_input_count_rejected_before_embit() -> None:
 def test_raw_validation_enforces_size_without_parent_wrapper() -> None:
     with pytest.raises(ValueError, match="size limit"):
         _validate_raw_psbt(b"psbt\xff" + b"x" * 200_000)
+
+
+@pytest.mark.parametrize("scope,key_type", [("input", 0x16), ("output", 0x07)])
+def test_taproot_leaf_count_is_rejected_before_embit_allocates(scope, key_type) -> None:
+    # 32-byte x-only key, then a value claiming 2**32 - 1 leaf hashes.
+    entry = b"\x21" + bytes([key_type]) + b"\x02" * 32 + b"\x05\xfe\xff\xff\xff\xff"
+    base = _raw_psbt(_unsigned_tx(1, 1))
+    raw = base + (entry + b"\x00\x00" if scope == "input" else b"\x00" + entry + b"\x00")
+    with patch.object(psbt.PSBT, "read_from") as parse:
+        with pytest.raises(ValueError, match="Malformed or unsupported"):
+            _read_psbt(base64.b64encode(raw).decode("ascii"))
+    parse.assert_not_called()
+    with pytest.raises(ValueError, match="Taproot"):
+        _validate_raw_psbt(raw)

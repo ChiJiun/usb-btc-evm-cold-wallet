@@ -23,6 +23,7 @@ from embit import bip32, ec, networks, psbt, script, transaction
 
 from .companion_core import (canonical, decode_json, pack_envelope,
                              unpack_envelope, MAX_EXCHANGE_BYTES)
+from .psbt_framing import validate_raw_psbt
 
 NETWORK = networks.NETWORKS["test"]
 MAX_INPUTS = 20
@@ -131,6 +132,13 @@ class TestnetEsplora:
 
     def status(self, txid):
         return self.json_get("/tx/" + txid + "/status")
+
+
+def _parse_psbt(raw: bytes):
+    """Parse untrusted bytes only after their claimed sizes have been bounded."""
+    if validate_raw_psbt(raw) is None:
+        raise ValueError("Only PSBT v0 is supported")
+    return psbt.PSBT.parse(raw)
 
 
 def checked_recipient(addr: str) -> bytes:
@@ -378,10 +386,8 @@ class BitcoinCompanion:
             scan = {0: len(self.wallet["receive_addresses"]), 1: SCAN_GAP}
             try:
                 original = base64.b64decode(encoded, validate=True)
-                parsed = psbt.PSBT.parse(original)
+                parsed = _parse_psbt(original)
                 vins, vouts = parsed.tx.vin, parsed.tx.vout
-                if not 1 <= len(vins) <= MAX_INPUTS or not 1 <= len(vouts) <= 2:
-                    raise ValueError("Unsupported input or output count")
                 picked, previous_transactions = [], []
                 for vin, scope in zip(vins, parsed.inputs, strict=True):
                     (derivation,) = scope.bip32_derivations.values()
@@ -454,7 +460,7 @@ class BitcoinCompanion:
                 raise ValueError("Invalid signed PSBT size")
             try:
                 raw_psbt = base64.b64decode(b64, validate=True)
-                signed = psbt.PSBT.parse(raw_psbt)
+                signed = _parse_psbt(raw_psbt)
                 if signed.serialize() != raw_psbt:
                     raise ValueError("Signed PSBT is non-canonical or contains extra bytes")
             except Exception as exc:
