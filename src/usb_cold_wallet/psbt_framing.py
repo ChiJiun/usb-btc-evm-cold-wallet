@@ -1,12 +1,13 @@
 """Bound untrusted PSBT v0 bytes before embit allocates by their claimed counts.
 
 Shared by the offline signer and the watch-only Companion: no keys, no signing.
+Every PSBT from a file, QR or network must enter embit through parse_psbt_v0().
 """
 from __future__ import annotations
 
 from io import BytesIO
 
-from embit import transaction
+from embit import psbt, transaction
 
 MAX_INPUTS = 20
 MAX_OUTPUTS = 2
@@ -88,6 +89,21 @@ def _preflight_unsigned_tx_counts(unsigned_tx: bytes) -> tuple[int, int]:
     return inputs, outputs
 
 
+def _require_exact_previous_tx(value: bytes) -> None:
+    """Make embit consume exactly this PSBT_IN_NON_WITNESS_UTXO value.
+
+    embit 0.8.0 ignores the declared length of this one field and parses the
+    transaction straight from the PSBT stream. Extra or missing bytes would shift
+    every later field boundary and hide fields from the raw map checks.
+    """
+    try:
+        exact = transaction.Transaction.parse(value).serialize() == value
+    except Exception as exc:
+        raise ValueError("Malformed previous transaction") from exc
+    if not exact:
+        raise ValueError("Non-canonical previous transaction")
+
+
 def validate_raw_psbt(raw: bytes) -> bytes | None:
     """Check BIP174 v0 invariants before embit can normalize or merge PSBT fields."""
     if type(raw) is not bytes or len(raw) > MAX_PSBT_BYTES:
@@ -124,9 +140,22 @@ def validate_raw_psbt(raw: bytes) -> bytes | None:
     # fields when parsing a v0 PSBT. Those fields can otherwise overwrite the
     # transaction reconstructed from the v0 global unsigned transaction.
     for idx in range(len(raw_tx.vin)):
-        _read_raw_map(stream, _INPUT_V2_KEYS, f"input {idx}", _INPUT_TAPROOT_DERIVATION)
+        entries = _read_raw_map(stream, _INPUT_V2_KEYS, f"input {idx}", _INPUT_TAPROOT_DERIVATION)
+        if b"\x00" in entries:
+            _require_exact_previous_tx(entries[b"\x00"])
     for idx in range(len(raw_tx.vout)):
         _read_raw_map(stream, _OUTPUT_V2_KEYS, f"output {idx}", _OUTPUT_TAPROOT_DERIVATION)
     if stream.read(1):
         raise ValueError("Trailing bytes after PSBT")
     return unsigned_tx
+
+
+def parse_psbt_v0(raw: bytes) -> psbt.PSBT:
+    """Parse untrusted PSBT v0 bytes only after their claimed sizes are bounded."""
+    unsigned_tx = validate_raw_psbt(raw)
+    if unsigned_tx is None:
+        raise ValueError("Only PSBT v0 is supported")
+    parsed = psbt.PSBT.parse(raw)
+    if parsed.tx.serialize() != unsigned_tx:
+        raise ValueError("Parsed transaction differs from PSBT v0 global unsigned transaction")
+    return parsed

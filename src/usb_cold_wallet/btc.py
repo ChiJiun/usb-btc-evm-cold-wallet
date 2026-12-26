@@ -4,14 +4,13 @@ A non_witness_utxo matching the outpoint is mandatory: witness_utxo alone is
 untrusted and can lie about input value (fee deception). Research/testnet only.
 """
 import base64
-from io import BytesIO
 
-from embit import ec, networks, psbt, script, transaction
+from embit import ec, networks, script, transaction
 
 from .keys import btc_key
 from .psbt_framing import (
     MAX_INPUTS as _MAX_INPUTS, MAX_OUTPUTS as _MAX_OUTPUTS, MAX_PSBT_BYTES as _MAX_PSBT_BYTES,
-    validate_raw_psbt as _validate_raw_psbt,
+    parse_psbt_v0,
 )
 
 _SEARCH_LIMIT = 100
@@ -24,15 +23,7 @@ def _read_psbt(payload: str):
         raise ValueError("PSBT exceeds size limit or is not text")
     try:
         raw = base64.b64decode(payload.strip(), validate=True)
-        if len(raw) > _MAX_PSBT_BYTES:
-            raise ValueError("PSBT exceeds size limit")
-        unsigned_tx = _validate_raw_psbt(raw)
-        stream = BytesIO(raw)
-        parsed = psbt.PSBT.read_from(stream, compress=0)
-        if stream.read(1):
-            raise ValueError("Trailing bytes after PSBT")
-        if unsigned_tx is not None and parsed.tx.serialize() != unsigned_tx:
-            raise ValueError("Parsed transaction differs from PSBT v0 global unsigned transaction")
+        parsed = parse_psbt_v0(raw)
     except Exception as exc:
         raise ValueError("Malformed or unsupported PSBT") from exc
     if parsed.version is not None or not 1 <= len(parsed.inputs) <= _MAX_INPUTS:

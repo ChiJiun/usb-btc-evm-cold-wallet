@@ -690,7 +690,7 @@ def test_http_resume_keeps_large_wei_as_decimal_string():
 
         def post(path, body, origin):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            conn.request("POST", path, body=canonical(body), headers={
+            conn.request("POST", path, body=b"" if body is None else canonical(body), headers={
                 "Host": f"127.0.0.1:{port}", "X-Companion-Token": token,
                 "Origin": origin, "Content-Type": "application/json"})
             response = conn.getresponse()
@@ -700,7 +700,8 @@ def test_http_resume_keeps_large_wei_as_decimal_string():
 
         local = f"http://127.0.0.1:{port}"
         body = {"raw": before.request_raw_json().decode()}
-        assert post("/api/resume", body, "https://evil.example")[0] == 403
+        # No body: the refusal leaves it unread, which can reset the socket on Windows.
+        assert post("/api/resume", None, "https://evil.example")[0] == 403
         assert post("/api/resume", {**body, "extra": 1}, local)[0] == 400
         assert app.pending is None
         status, result = post("/api/resume", body, local)
