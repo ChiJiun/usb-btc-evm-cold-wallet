@@ -86,6 +86,9 @@ usb-cold-wallet --vault /offline/wallet.vault export-watch-only \
   --count 3 --out /transport/watch-only.json
 ```
 
+On the Live USB appliance there is no shell: use Console menu option 8, which runs this
+same export and writes `watch-only.json` to `TX_TRANSFER`.
+
 The browser accepts **either** the original public JSON or #5's `watch-only` envelope. It checks Sepolia chainId = 11155111, EVM derivation path and address checksum, and independently derives the visible Bitcoin testnet receiving addresses from the public account tpub. This does **not** prove the file came from your specific offline wallet; compare the full address on both machines before funding.
 
 A Bitcoin testnet tpub is non-secret public key data, but disclosing it impacts privacy.

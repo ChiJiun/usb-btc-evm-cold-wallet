@@ -1,8 +1,11 @@
 """Fail-closed checks for removable transaction transport and appliance routing."""
+import json
+
 import pytest
 
 from usb_cold_wallet import appliance
-from usb_cold_wallet.vault import save_vault
+from usb_cold_wallet.exchange import read_envelope
+from usb_cold_wallet.vault import encrypt_mnemonic, save_vault
 
 
 SAFE = {"rw", "nodev", "noexec", "nosuid", "sync", "fmask=0177", "dmask=0077"}
@@ -279,13 +282,54 @@ def test_export_watch_only_is_blocked_by_lockdown(monkeypatch, tmp_path):
     appliance._export_watch_only()
 
 
-def test_export_watch_only_cli_is_create_only(tmp_path):
-    """The CLI export path (exchange.write -> save_vault) never overwrites a transfer file."""
-    target = tmp_path / "watch-only.json"
-    target.write_text("attacker-controlled old export")
-    with pytest.raises(OSError):
-        save_vault(target, {"note": "public"})
-    assert target.read_text() == "attacker-controlled old export"
+def test_export_watch_only_cli_end_to_end_is_public_and_create_only(tmp_path, monkeypatch, capsys):
+    """Real vault -> CLI -> envelope; an existing transfer file is never overwritten."""
+    from usb_cold_wallet import cli  # needs fcntl: Linux only
+    mnemonic, password = "abandon " * 11 + "about", "public-test-vector-password"
+    vault, target = tmp_path / "test.vault", tmp_path / "watch-only.json"
+    save_vault(vault, encrypt_mnemonic(mnemonic, password))
+    monkeypatch.delenv("USB_WALLET_APPLIANCE", raising=False)
+    monkeypatch.setattr(cli.getpass, "getpass",
+                        lambda prompt: password if prompt.startswith("Vault") else "")
+    args = ["--vault", str(vault), "export-watch-only", "--count", "5", "--out", str(target)]
+
+    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    assert cli.main(args) == 1
+    assert not target.exists()
+
+    monkeypatch.setattr("builtins.input", lambda prompt: "EXPORT PUBLIC WATCH ONLY")
+    assert cli.main(args) == 0
+    payload = read_envelope(target, "watch-only")["payload"]
+    exported = target.read_bytes()
+    text = json.dumps(payload)
+    assert "tpub" in text
+    assert "tprv" not in text and "abandon" not in text and password not in text
+
+    assert cli.main(args) == 1
+    assert target.read_bytes() == exported
+
+
+def test_menu_media_errors_cancel_instead_of_crashing(monkeypatch, tmp_path, capsys):
+    """A USB pulled mid-operation raises OSError; the menu must refuse and survive."""
+    wallet = tmp_path / "wallet.vault"
+    wallet.write_text("encrypted test fixture")
+    monkeypatch.setattr(appliance, "VAULT", wallet)
+    monkeypatch.setattr(appliance, "TRANSFER", tmp_path / "vanished")
+    monkeypatch.setattr(appliance, "_run_cli",
+                        lambda args: (_ for _ in ()).throw(AssertionError("must not run")))
+
+    def broken_mount():
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(appliance, "mount_transfer", broken_mount)
+    appliance._export_watch_only()
+    assert appliance._select_file(".json") is None
+    assert "public export cancelled" in capsys.readouterr().out
+
+    # Mounted, then removed before the directory listing.
+    monkeypatch.setattr(appliance, "mount_transfer", lambda: True)
+    assert appliance._select_file(".json") is None
+    assert "could not be read" in capsys.readouterr().out
 
 
 def test_initialize_policy_never_overwrites_existing_policy(monkeypatch, tmp_path):

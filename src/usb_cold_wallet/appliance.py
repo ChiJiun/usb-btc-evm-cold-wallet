@@ -319,6 +319,14 @@ def mount_transfer() -> bool:
     return False
 
 
+def _try_mount_transfer() -> bool:
+    """Menu entry point: a media I/O error is a refusal, not a console crash."""
+    try:
+        return mount_transfer()
+    except OSError:
+        return False
+
+
 def _unmount_path(path: Path) -> bool:
     # Inspect the actual mount table before and after unmount. A failed read
     # is not equivalent to an absent mount.
@@ -349,11 +357,7 @@ def _rescan_transfer() -> bool:
     if not unmount_transfer():
         print("FAIL: TX_TRANSFER unmount failed; re-scan cancelled.", flush=True)
         return False
-    try:
-        mounted = mount_transfer()
-    except OSError:
-        mounted = False
-    if not mounted:
+    if not _try_mount_transfer():
         print("TX_TRANSFER not found or unsafe.", flush=True)
         return False
     if _security_locked(security_status()):
@@ -416,17 +420,21 @@ def _run_cli(arguments: list[str]) -> None:
 
 
 def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
-    if not mount_transfer():
+    if not _try_mount_transfer():
         print(
             "TX_TRANSFER unavailable or ambiguous. "
             "Use the verified single-USB transfer partition or one separate legacy VFAT USB."
         )
         return None
     suffixes = (suffix,) if isinstance(suffix, str) else suffix
-    files = sorted(
-        p for p in TRANSFER.iterdir()
-        if p.is_file() and p.name.lower().endswith(suffixes)
-    )
+    try:
+        files = sorted(
+            p for p in TRANSFER.iterdir()
+            if p.is_file() and p.name.lower().endswith(suffixes)
+        )
+    except OSError:
+        print("TX_TRANSFER could not be read; operation cancelled.")
+        return None
     if not files:
         print(f"No matching transfer file ({', '.join(suffixes)}) found.")
         return None
@@ -469,7 +477,7 @@ def _export_watch_only() -> None:
     if not VAULT.is_file():
         print("Create or restore a test wallet first.")
         return
-    if not mount_transfer():
+    if not _try_mount_transfer():
         print(
             "TX_TRANSFER unavailable or ambiguous; public export cancelled. "
             "Use the verified single-USB transfer partition or one separate legacy VFAT USB."
