@@ -109,7 +109,7 @@ class TestnetEsplora:
             raise ValueError("Previous transaction unavailable")
         try:
             tx = transaction.Transaction.parse(bytes.fromhex(raw))
-        except (ValueError, TypeError) as exc:
+        except Exception as exc:  # embit errors are not ValueError
             raise ValueError("Invalid previous transaction") from exc
         if tx.txid().hex() != txid.lower():
             raise ValueError("Previous transaction TXID mismatch")
@@ -140,7 +140,7 @@ def checked_recipient(addr: str) -> bytes:
     try:
         out = script.address_to_scriptpubkey(addr)
         canonical_address = out.address(NETWORK)
-    except (ValueError, TypeError, KeyError) as exc:
+    except Exception as exc:  # embit errors are not ValueError
         raise ValueError("Invalid Bitcoin testnet destination") from exc
     if canonical_address != addr or len(out.data) != 22 or out.data[:2] != b"\x00\x14":
         raise ValueError("Only canonical Bitcoin testnet BIP84 P2WPKH destinations are supported")

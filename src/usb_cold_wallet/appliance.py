@@ -12,6 +12,7 @@ VAULT = Path("/mnt/cold-vault/wallet.vault")
 TRANSFER = Path("/mnt/transfer")
 BOOT_CHECKS = Path("/run/usb-wallet/boot-checks.txt")
 LOCKDOWN = Path("/run/usb-wallet/lockdown")
+CONSOLE_STARTED = Path("/run/usb-wallet/console-started")
 BOOT_PARENT_FILE = Path("/run/usb-wallet/boot-parent")
 VAULT_DEVICE_FILE = Path("/run/usb-wallet/vault-device")
 TRANSFER_DEVICE_FILE = Path("/run/usb-wallet/transfer-device")
@@ -434,6 +435,17 @@ def _quiet_kernel_console() -> None:
         pass  # Cosmetic only; never a reason to skip the security checks.
 
 
+def _clear_after_restart() -> None:
+    """init restarts a killed console; its last screen may still show a mnemonic.
+
+    The first start keeps the kernel messages needed to diagnose a failed boot.
+    """
+    try:
+        CONSOLE_STARTED.touch(exist_ok=False)
+    except OSError:  # Restarted, or impossible to tell.
+        print(CLEAR_SCREEN, end="", flush=True)
+
+
 def _run_cli(arguments: list[str]) -> None:
     # Revalidate after user prompts/media selection, not only when the menu
     # was drawn. The child also rechecks while handling sensitive operations.
@@ -462,6 +474,7 @@ def _run_cli(arguments: list[str]) -> None:
 WATCH_ONLY_EXPORT = "watch-only.json"
 WATCH_ONLY_COUNT = "5"
 SIGNED_SUFFIX = ".signed.json"
+MAX_SHOWN_NAME = 80
 
 
 def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
@@ -479,14 +492,16 @@ def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
             if p.is_file() and p.name.lower().endswith(suffixes)
             and p.name.lower() != WATCH_ONLY_EXPORT and not p.name.lower().endswith(SIGNED_SUFFIX)
         )
-        # A hostile name could carry escape codes that repaint this screen.
-        unsafe = sum(not p.name.isprintable() for p in files)
-        files = [p for p in files if p.name.isprintable()]
+        # A hostile name could carry escape codes that repaint this screen, or
+        # wrap onto the next row and pose as another entry.
+        shown = [p for p in files if p.name.isprintable()
+                 and len(p.relative_to(TRANSFER).as_posix()) <= MAX_SHOWN_NAME]
+        unsafe, files = len(files) - len(shown), shown
     except OSError:
         print("TX_TRANSFER could not be read; operation cancelled.")
         return None
     if unsafe:
-        print(f"Ignored {unsafe} file(s) with control characters in the name.")
+        print(f"Ignored {unsafe} file(s) with an unsafe or overlong name.")
     if not files:
         print(f"No matching transfer file ({', '.join(suffixes)}) found.")
         return None
@@ -559,10 +574,11 @@ def _initialize_policy() -> None:
     if policy_path.exists() or policy_path.is_symlink():
         print("Policy exists; refusing overwrite. Use option 10 to view or change it.")
         return
+    # Said first: the screen is cleared as soon as the operation ends.
+    print("Have PAPER ready: copy the final POLICY SHA256 before you press Enter to clear the")
+    print("screen. Signing requires it and never reads it from the USB.")
     print("Enter the vault passphrase, then the policy passphrase twice (it may be the same).")
     _run_cli(["policy", "--file", str(policy_path), "--action", "init"])
-    print("After successful initialization, record the printed POLICY SHA256")
-    print("independently on paper. Signing never reads that anchor from the USB.")
 
 
 POLICY_LIMITS = ("evm_max_value_wei", "evm_max_fee_wei", "btc_max_fee_sats", "btc_max_fee_rate_sat_vb")
@@ -663,8 +679,7 @@ def _sign_btc() -> None:
 def main() -> int:
     os.environ["HISTFILE"] = "/dev/null"
     _quiet_kernel_console()
-    # init restarts a killed console; its last screen may still show a mnemonic.
-    print(CLEAR_SCREEN, end="", flush=True)
+    _clear_after_restart()
     shutdown_requested = False
     normal_ready = False
     locked_ready = False

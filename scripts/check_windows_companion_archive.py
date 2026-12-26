@@ -28,7 +28,8 @@ ALLOW = {
 DENY = {
     "vault", "keys", "btc", "evm", "recovery", "cli", "gui", "gui_qr_bridge",
     "policy", "review", "signer_session", "qr_cli", "qr_workflow", "qr_session",
-    "keystone_public", "exchange",
+    "keystone_public", "exchange", "appliance", "cross_boot", "transaction_state",
+    "evm_erc20", "evm_eip712",
 }
 
 

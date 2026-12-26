@@ -157,3 +157,43 @@ def test_psbt_framing_is_the_only_way_into_the_embit_psbt_parser() -> None:
                     and ast.unparse(node.value).split(".")[-1].startswith("PSBT")):
                 found.add(path.name)
     assert found == {"psbt_framing.py"}
+
+
+_ENTRY = b"\x02\xfc\x01\x01\x00"  # one harmless proprietary field
+
+
+def _scopes(inputs: bytes = b"", outputs: bytes = b"", tail: bytes = b"") -> bytes:
+    return _raw_psbt(_unsigned_tx(1, 1)) + inputs + b"\x00" + outputs + b"\x00" + tail
+
+
+def _unsigned_with_script_sig() -> bytes:
+    tx = transaction.Transaction.parse(_unsigned_tx(1, 1))
+    tx.vin[0].script_sig = script.Script(b"\x51")
+    return tx.serialize()
+
+
+@pytest.mark.parametrize("raw,reason", [
+    (b"psbt\xff\x00", "Only PSBT v0"),
+    (_scopes(inputs=b"\x01\x0e\x01\x00"), "PSBTv2-only input 0"),
+    (_scopes(outputs=b"\x01\x03\x01\x00"), "PSBTv2-only output 0"),
+    (_scopes(inputs=_ENTRY * 2), "Duplicate input 0"),
+    (_scopes(outputs=_ENTRY * 2), "Duplicate output 0"),
+    (_scopes(tail=b"\x00"), "Trailing bytes"),
+    (_raw_psbt(_unsigned_with_script_sig(), 1, 1), "empty scriptSig"),
+    # Same length as its canonical form, but not the same bytes.
+    (_psbt_with_previous_tx(_previous_tx()[:4] + b"\xfd\x01\x00" + _previous_tx()[5:-2]),
+     "Non-canonical previous transaction"),
+])
+def test_each_framing_rule_rejects_for_its_own_reason_before_embit(raw, reason) -> None:
+    with patch.object(psbt.PSBT, "read_from") as parse:
+        with pytest.raises(ValueError, match=reason):
+            parse_psbt_v0(raw)
+    parse.assert_not_called()
+    parse_psbt_v0(_scopes(inputs=_ENTRY, outputs=_ENTRY))  # the fixture itself is valid
+
+
+def test_transaction_seen_by_embit_must_match_the_checked_bytes() -> None:
+    other = psbt.PSBT(transaction.Transaction.parse(_unsigned_tx(2, 1)))
+    with patch.object(psbt.PSBT, "parse", return_value=other):
+        with pytest.raises(ValueError, match="differs from PSBT v0"):
+            parse_psbt_v0(_scopes())

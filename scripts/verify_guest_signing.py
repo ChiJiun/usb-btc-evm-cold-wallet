@@ -2,7 +2,8 @@
 """Drive the real image through the whole single-USB flow in QEMU.
 
 create wallet -> policy -> public export -> power off -> Companion requests ->
-second boot -> sign Sepolia and BTC testnet -> power off -> Companion verifies.
+second boot -> sign Sepolia and BTC testnet, change the policy -> power off ->
+Companion verifies -> restore the paper backup on a replacement USB.
 
 The image has no network, shell or test hook. The harness only types on the
 emulated keyboard, reads the VGA text screen and, while the guest is off, the
@@ -37,6 +38,7 @@ IMAGES = ROOT / "build/output/images"
 TRANSFER_GUID = uuid.UUID("42f6f5d4-9310-5ac3-b5d4-1540cbe7d6b4")
 PASSPHRASE = "qemu disposable passphrase"
 EVM_TO = "0x000000000000000000000000000000000000dEaD"
+PAYEE = "qemu payee"
 BTC_TO = script.Script(b"\x00\x14" + b"\x11" * 20).address(NETWORK)
 MENU = "\n> "
 PAUSE = "press Enter to clear the screen: "
@@ -90,6 +92,11 @@ def screen_text(memory, origin, cursor):
                           for i, row in enumerate(rows))
 
 
+def unwrapped(text):
+    """A line that wraps exactly at a space looks like a short line; undo that."""
+    return text.replace("\n", " ")
+
+
 class Guest:
     def __init__(self, image, directory):
         self.serial, self.memory = directory / "serial.log", directory / "vga.bin"
@@ -141,7 +148,7 @@ class Guest:
         deadline = time.monotonic() + timeout
         while True:
             text = self.screen()
-            if text.endswith(prompt):
+            if text.endswith(prompt) or unwrapped(text).endswith(prompt):
                 return text
             require(self.process.poll() is None, "QEMU exited while waiting for a prompt")
             require(time.monotonic() < deadline, f"guest never showed prompt {prompt!r}")
@@ -155,6 +162,8 @@ class Guest:
             time.sleep(0.09)
         if not hidden:
             self.expect(prompt + text, 15)
+        elif text:
+            require(unwrapped(self.screen()).endswith(prompt), "hidden input was shown on the screen")
         self.qmp.run("send-key", keys=[{"type": "qcode", "data": "ret"}], **{"hold-time": 40})
         return shown
 
@@ -170,7 +179,7 @@ class Guest:
     def finish(self, *evidence):
         output = self.answer(PAUSE, "")
         for expected in evidence:
-            require(expected in output, f"guest output lacks {expected!r}")
+            require(expected in unwrapped(output), f"guest output lacks {expected!r}")
         return output
 
     def power_off(self):
@@ -271,15 +280,30 @@ def create_wallet(guest):
     return mnemonic
 
 
+def restore_wallet(guest, mnemonic, btc_address, evm_address):
+    guest.answer(MENU, "9")
+    guest.answer("copied from PAPER (tb1...): ", btc_address)
+    guest.answer("copied from PAPER (0x...): ", evm_address)
+    guest.answer("Paper BIP39 words (hidden input): ", mnemonic, hidden=True)
+    guest.answer("Paper BIP39 passphrase (Enter if none): ", "", hidden=True)
+    guest.approve("RESTORE TESTNET WALLET")
+    guest.answer("Vault encryption passphrase: ", PASSPHRASE, hidden=True)
+    guest.answer("Repeat passphrase: ", PASSPHRASE, hidden=True)
+
+
+def finish_policy_change(guest, previous=None):
+    output = guest.finish("POLICY SHA256")
+    digest = re.search(r"must never be trusted\): ([0-9a-f]{64})", output)
+    require(digest and digest[1] != previous, "new policy SHA256 was not displayed")
+    return digest[1]
+
+
 def create_policy(guest):
     guest.answer(MENU, "7")
     guest.unlock(policy=True)
     guest.answer("Repeat passphrase: ", PASSPHRASE, hidden=True)
     guest.approve("CREATE OFFLINE POLICY")
-    output = guest.finish("POLICY SHA256")
-    digest = re.search(r"must never be trusted\): ([0-9a-f]{64})", output)
-    require(digest, "policy SHA256 was not displayed")
-    return digest[1]
+    return finish_policy_change(guest)
 
 
 def export_watch_only(guest):
@@ -293,6 +317,29 @@ def show_policy(guest, anchor):
     guest.answer(MENU, "10")
     guest.answer("Select a, b or c: ", "a")
     guest.answer("(64 lowercase hex): ", anchor)
+
+
+def verify_payee(guest, anchor, address):
+    guest.answer(MENU, "10")
+    guest.answer("Select a, b or c: ", "c")
+    guest.answer("(tb1... or 0x...): ", address)
+    guest.answer("Label: ", PAYEE)
+    guest.answer("(64 lowercase hex): ", anchor)
+    guest.unlock(policy=True)
+    guest.approve("VERIFY FULL ADDRESS")
+    guest.answer("Re-enter full verified address: ", address)
+    return finish_policy_change(guest, anchor)
+
+
+def limit_evm_value(guest, anchor, wei):
+    guest.answer(MENU, "10")
+    guest.answer("Select a, b or c: ", "b")
+    guest.answer("Select limit number: ", "1")
+    guest.answer("New maximum (whole number): ", str(wei))
+    guest.answer("(64 lowercase hex): ", anchor)
+    guest.unlock(policy=True)
+    guest.approve("CHANGE OFFLINE POLICY")
+    return finish_policy_change(guest, anchor)
 
 
 def select(guest, name):
@@ -362,14 +409,21 @@ def main():
             guest.approve("UNVERIFIED RECIPIENT")
             guest.approve(f"SEPOLIA {EVM_TO[-8:]} {wei}")
             guest.finish("Signed transfer saved")
+            previous, anchor = anchor, verify_payee(guest, anchor, BTC_TO)
+            sign_btc(guest, "bitcoin-request.json", previous, pending)
+            guest.finish("mismatched policy anchor")
             sign_btc(guest, "bitcoin-request.json", anchor, pending)
             guest.unlock(policy=True)
-            guest.approve("UNVERIFIED RECIPIENT")
+            # A payee verified on paper no longer needs the unverified-recipient step.
             guest.approve(f"BTC TESTNET {BTC_TO[-8:]} {pending['amount_sats']} {pending['fee_sats']}")
             guest.finish("Signed transfer saved")
+            anchor = limit_evm_value(guest, anchor, wei - 1)
+            sign_evm(guest, "sepolia-request.json", anchor, wei)
+            guest.unlock(policy=True)
+            guest.finish("Sepolia value/fee exceeds policy cap")
             guest.power_off()
             serial += guest.serial.read_text(errors="replace")
-            print("PASS: guest kept vault and policy across reboot, refused a stale policy and signed both requests")
+            print("PASS: guest kept vault and policy across reboot, enforced policy changes and signed both requests")
 
             evm, btc = companions(watch_only)
             evm.resume(requests["sepolia-request.json"])
@@ -378,10 +432,28 @@ def main():
                       mtools("mtype", image, "::/bitcoin-request.signed.json")]
             require(evm.accept_signed(signed[0])["stage"] == "verified", "Sepolia signature not verified")
             require(btc.accept_signed(signed[1])["stage"] == "verified", "BTC signature not verified")
+            print("PASS: restarted Companion verified both guest signatures against the original requests")
+
+            # The first USB is lost: only the paper words and addresses remain.
+            replacement = directory / "replacement.img"
+            shutil.copyfile(IMAGES / "usb-cold-wallet.img", replacement)
+            guest = Guest(replacement, directory)
+            paper = evm.wallet["bitcoin"]["receive_addresses"][0], evm.wallet["evm"]["address"]
+            restore_wallet(guest, mnemonic, paper[0], EVM_TO)
+            guest.finish("Recovery addresses disagree with paper records")
+            restore_wallet(guest, mnemonic, *paper)
+            guest.finish("Restored vault after BOTH independently recorded addresses matched")
+            export_watch_only(guest)
+            guest.power_off()
+            serial += guest.serial.read_text(errors="replace")
+            restored, _ = companions(mtools("mtype", replacement, "::/watch-only.json"))
+            require(restored.wallet == evm.wallet, "restored wallet differs from the original")
+            print("PASS: paper backup restored the same wallet on a replacement USB")
             for secret in (mnemonic, PASSPHRASE):
                 require(secret not in serial, "secret reached the serial log")
-                require(not contains(image, secret.encode()), "secret stored unencrypted on the USB")
-            print("PASS: restarted Companion verified both guest signatures against the original requests")
+                for media in (image, replacement):
+                    require(not contains(media, secret.encode()), "secret stored unencrypted on the USB")
+            print("PASS: no secret reached the serial log or was stored unencrypted on either USB")
         except BaseException:
             if guest is not None:
                 guest.diagnose()
