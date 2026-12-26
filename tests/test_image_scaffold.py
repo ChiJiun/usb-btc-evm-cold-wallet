@@ -206,11 +206,15 @@ def test_target_dependency_lock_matches_main_cryptography_version():
     requirements = (ROOT / "infra/wheelhouse-requirements.txt").read_text()
     manifest = (ROOT / "infra/wheelhouse.sha256").read_text()
     project = (ROOT / "pyproject.toml").read_text()
-    assert '"cryptography==50.0.2"' in project
-    assert "cryptography==50.0.2 " in requirements
-    assert "cryptography-50.0.2-cp311-abi3-manylinux2014_x86_64" in manifest
+    assert '"cryptography==51.0.1"' in project
+    assert "cryptography==51.0.1 " in requirements
+    assert "cryptography-51.0.1-cp311-abi3-manylinux2014_x86_64" in manifest
     assert "cryptography==47.0.0" not in requirements
     assert "cryptography-47.0.0" not in manifest
+    # eth-keyfile 0.10.0 / eth-hash 0.8.0 declare pycryptodome<4. The image installs
+    # with --no-deps, so nothing else would reject an incompatible major version.
+    assert "\npycryptodome==3." in requirements
+    assert "  pycryptodome-3." in manifest
 
 
 def test_wheelhouse_manifest_is_unique_and_includes_embit():
