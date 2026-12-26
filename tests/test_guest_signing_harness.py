@@ -33,7 +33,7 @@ def test_menu_prompt_requires_an_empty_input_line():
 
 def test_every_typed_character_has_one_keyboard_mapping():
     assert harness.qcodes("D") == ["shift", "d"]
-    for char in harness.PASSPHRASE + harness.EVM_TO + harness.BTC_TO + "SEPOLIA 0123456789":
+    for char in harness.PASSPHRASE + harness.EVM_TO + harness.BTC_TO + harness.PAYEE + "SEPOLIA 0123456789":
         assert harness.qcodes(char)
     with pytest.raises(RuntimeError, match="no key"):
         harness.qcodes("$")

@@ -336,6 +336,16 @@ def test_menu_media_errors_cancel_instead_of_crashing(monkeypatch, tmp_path, cap
     assert "could not be read" in capsys.readouterr().out
 
 
+def test_policy_anchor_reminder_is_shown_before_the_screen_is_cleared(monkeypatch, tmp_path, capsys):
+    wallet = tmp_path / "wallet.vault"
+    wallet.write_text("encrypted test fixture")
+    monkeypatch.setattr(appliance, "VAULT", wallet)
+    seen = []
+    monkeypatch.setattr(appliance, "_run_cli", lambda _args: seen.append(capsys.readouterr().out))
+    appliance._initialize_policy()
+    assert "copy the final POLICY SHA256" in seen[0] and capsys.readouterr().out == ""
+
+
 def test_initialize_policy_never_overwrites_existing_policy(monkeypatch, tmp_path):
     wallet = tmp_path / "wallet.vault"
     wallet.write_text("encrypted test fixture")
@@ -382,7 +392,8 @@ def test_file_names_with_control_characters_never_reach_the_screen(monkeypatch, 
         def relative_to(self, _root):
             return PurePosixPath(self.name)
 
-    hostile = ["\x1b[2JNew POLICY SHA256.json", "a\u202egnp.json", "b\nc.json", "d\x9b2J.json"]
+    hostile = ["\x1b[2JNew POLICY SHA256.json", "a\u202egnp.json", "b\nc.json", "d\x9b2J.json",
+               "x" * 75 + "  2. bitcoin-request.json"]
 
     class Transfer:
         entries = [Entry(name) for name in [*hostile, "good.json"]]
@@ -398,7 +409,7 @@ def test_file_names_with_control_characters_never_reach_the_screen(monkeypatch, 
     monkeypatch.setattr("builtins.input", lambda _prompt: "1")
     assert appliance._select_file(".json").name == "good.json"
     out = capsys.readouterr().out
-    assert out == "Ignored 4 file(s) with control characters in the name.\n  1. good.json\n"
+    assert out == "Ignored 5 file(s) with an unsafe or overlong name.\n  1. good.json\n"
 
 
 def test_signed_file_is_written_next_to_its_request(monkeypatch, tmp_path):

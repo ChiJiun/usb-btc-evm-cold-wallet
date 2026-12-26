@@ -351,13 +351,28 @@ def test_interrupted_pause_still_clears_a_displayed_secret(monkeypatch, capsys):
         monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0))
 
 
+def test_only_a_restarted_console_clears_the_previous_screen(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(appliance, "CONSOLE_STARTED", tmp_path / "console-started")
+    appliance._clear_after_restart()
+    assert capsys.readouterr().out == ""  # keeps boot diagnostics
+    appliance._clear_after_restart()
+    assert capsys.readouterr().out == appliance.CLEAR_SCREEN
+    monkeypatch.setattr(appliance, "CONSOLE_STARTED", tmp_path / "missing" / "marker")
+    appliance._clear_after_restart()
+    assert capsys.readouterr().out == appliance.CLEAR_SCREEN
+
+
 def test_console_silences_kernel_messages_before_the_first_prompt(monkeypatch, tmp_path):
     printk = tmp_path / "printk"
     monkeypatch.setattr(appliance, "KERNEL_PRINTK", printk)
     monkeypatch.setattr(appliance, "security_status", lambda: ["FAIL: fixture"])
     monkeypatch.setattr(appliance, "_signal_console_ready", lambda **_k: None)
 
+    cleared = []
+    monkeypatch.setattr(appliance, "_clear_after_restart", lambda: cleared.append(True))
+
     def first_prompt(_prompt):
+        assert cleared == [True]
         assert printk.read_text() == "1"
         raise EOFError
 

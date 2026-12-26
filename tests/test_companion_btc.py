@@ -614,3 +614,22 @@ def test_btc_resume_checks_each_fact_of_a_canonical_request():
 def test_deeply_nested_json_is_an_ordinary_rejection():
     with pytest.raises(ValueError, match="Invalid JSON"):
         companion()[0].resume(b"[" * 100_000)
+
+
+@pytest.mark.parametrize("recipient", [
+    TARGET[:-1] + ("q" if TARGET[-1] != "q" else "p"),  # one mistyped character
+    "0x" + "a" * 40, "2N" + "0" * 30,
+])
+def test_mistyped_recipient_is_an_ordinary_rejection(recipient):
+    app, _ = companion()
+    with pytest.raises(ValueError, match="Invalid Bitcoin testnet destination"):
+        app.prepare(recipient, "0.0005")
+    assert app.pending is None
+
+
+@pytest.mark.parametrize("body", ["", "zz", "00", "02000000" + "ff" * 9, "02000000" + "00" * 20])
+def test_malformed_previous_transaction_is_an_ordinary_rejection(monkeypatch, body):
+    api = EsploraClient()
+    monkeypatch.setattr(api, "_request", lambda *_args, **_kwargs: body)
+    with pytest.raises(ValueError, match="revious transaction"):
+        api.previous("11" * 32)
