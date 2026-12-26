@@ -18,6 +18,7 @@ TRANSFER_DEVICE_FILE = Path("/run/usb-wallet/transfer-device")
 SAFE_MOUNT_OPTIONS = "rw,noexec,nodev,nosuid,sync,fmask=0177,dmask=0077"
 SYS_BLOCK = Path("/sys/class/block")
 DEV_ROOT = Path("/dev")
+KERNEL_PRINTK = Path("/proc/sys/kernel/printk")
 DIAGNOSTIC_HELPER = Path("/usr/libexec/usb-wallet-identify-media")
 MEDIA_PROBE_TIMEOUT = 10
 MEDIA_COMMAND_TIMEOUT = 10
@@ -409,21 +410,48 @@ def _attended_poweroff() -> None:
 PAUSE = "\nCopy anything you need, then press Enter to clear the screen: "
 
 
+def _discard_typeahead() -> None:
+    """An extra Enter typed earlier must not skip the pause."""
+    try:
+        import termios
+    except ImportError:
+        return  # Not the Linux appliance.
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        pass  # Not a terminal: nothing was typed ahead.
+
+
+def _quiet_kernel_console() -> None:
+    """Keep kernel messages off the screen the operator copies from.
+
+    Only emergencies still print. Everything remains available in dmesg.
+    """
+    try:
+        KERNEL_PRINTK.write_text("1", encoding="ascii")
+    except OSError:
+        pass  # Cosmetic only; never a reason to skip the security checks.
+
+
 def _run_cli(arguments: list[str]) -> None:
     # Revalidate after user prompts/media selection, not only when the menu
     # was drawn. The child also rechecks while handling sensitive operations.
     if _security_locked(security_status()):
         print("LOCKDOWN: live USB safety audit failed; operation cancelled.")
         return
-    subprocess.run(
-        [sys.executable, "-m", "usb_cold_wallet.cli", "--vault", str(VAULT), *arguments],
-        check=False,
-        env={**os.environ, "USB_WALLET_APPLIANCE": "1"},
-    )
-    # The menu reprints a full page: without a pause a small screen loses the
-    # policy SHA256, addresses or error. Then clear any displayed mnemonic.
-    input(PAUSE)
-    print("\033[H\033[2J\033[3J", end="", flush=True)
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "usb_cold_wallet.cli", "--vault", str(VAULT), *arguments],
+            check=False,
+            env={**os.environ, "USB_WALLET_APPLIANCE": "1"},
+        )
+        # The menu reprints a full page: without a pause a small screen loses
+        # the policy SHA256, addresses or error.
+        _discard_typeahead()
+        input(PAUSE)
+    finally:
+        # Also when interrupted: a mnemonic may be on the screen.
+        print("\033[H\033[2J\033[3J", end="", flush=True)
 
 
 WATCH_ONLY_EXPORT = "watch-only.json"
@@ -535,15 +563,13 @@ def _maintain_policy() -> None:
     if not VAULT.is_file() or not policy_path.is_file():
         print("Create the wallet (1) and its policy (7) first.")
         return
-    base = ["policy", "--file", str(policy_path), "--action"]
     print("  a. Show limits and verified addresses")
     print("  b. Change one limit")
     print("  c. Add a recipient address verified offline")
     choice = input("Select a, b or c: ").strip().lower()
     if choice == "a":
-        _run_cli([*base, "show"])
-        return
-    if choice == "b":
+        arguments = ["show"]
+    elif choice == "b":
         for index, field in enumerate(POLICY_LIMITS, start=1):
             print(f"  {index}. {field}")
         selected = input("Select limit number: ").strip()
@@ -560,8 +586,14 @@ def _maintain_policy() -> None:
     else:
         print("Invalid selection.")
         return
-    print("A successful change prints a NEW policy SHA256: replace the one on paper.")
-    _run_cli([*base, *arguments])
+    # Same gate as signing: a rolled-back policy must not become trusted here.
+    anchor = _paper_policy_anchor()
+    if anchor is None:
+        return
+    if choice != "a":
+        print("A successful change prints a NEW policy SHA256: replace the one on paper.")
+    _run_cli(["policy", "--file", str(policy_path), "--expected-policy-sha256", anchor,
+              "--action", *arguments])
 
 
 def _paper_policy_anchor() -> str | None:
@@ -620,6 +652,7 @@ def _sign_btc() -> None:
 
 def main() -> int:
     os.environ["HISTFILE"] = "/dev/null"
+    _quiet_kernel_console()
     shutdown_requested = False
     normal_ready = False
     locked_ready = False

@@ -19,7 +19,7 @@ from .exchange import (read as read_exchange, read_envelope, read_bounded,
 from .keys import root_from_mnemonic, watch_only
 from .keystone_public import export_keystone_public
 from .policy import (
-    default_profile, load_profile, load_policy_snapshot, read_policy_snapshot,
+    default_profile, load_policy_snapshot, read_policy_snapshot,
     save_profile, set_limit, register_verified_address, normalize_address,
     enforce_review_policy, _bounded_policy_read,
 )
@@ -29,6 +29,7 @@ from .vault import encrypt_mnemonic, load_vault, new_mnemonic, save_vault
 
 
 PAPER_SECONDS = 1800  # copying or typing 24 paper words takes longer
+POLICY_PROMPT = "Policy passphrase: "
 
 
 def _prompt_expired(_signum, _frame):
@@ -52,8 +53,8 @@ def _ask(read, prompt, seconds=DEFAULT_IDLE_SECONDS):
         signal.signal(signal.SIGALRM, previous)
 
 
-def _password(confirm=False):
-    first = _ask(getpass.getpass, "Vault encryption passphrase: ")
+def _password(confirm=False, label="Vault encryption passphrase: "):
+    first = _ask(getpass.getpass, label)
     if confirm and first != _ask(getpass.getpass, "Repeat passphrase: "):
         raise ValueError("Passphrases do not match")
     return first
@@ -132,18 +133,22 @@ def _manage_policy(args) -> int:
         raise ValueError("Offline policy file must be <vault>.policy, without symlinks")
     if args.action == "init" and args.file.exists():
         raise ValueError("Encrypted offline policy already exists")
+    # An older, still valid policy could have been put back on the USB. Never
+    # show, edit or re-anchor it unless it matches the operator's own record.
+    snapshot = None if args.action == "init" else read_policy_snapshot(
+        args.file, args.expected_policy_sha256)
     # The wallet and policy passphrase must be entered on the offline host.
     root = _wallet_root(args)
     # A mistyped policy passphrase could never be opened or replaced again.
-    password = _password(confirm=True) if args.action == "init" else _password()
+    password = _password(confirm=args.action == "init", label=POLICY_PROMPT)
     if args.action == "init":
         profile = default_profile(root)
         _approve("CREATE OFFLINE POLICY")
         save_profile(args.file, profile, root, password)
     else:
         # Enforce encrypted Policy compare-and-swap under the directory lock.
-        prior_sha256 = hashlib.sha256(_bounded_policy_read(args.file)).hexdigest()
-        profile = load_profile(args.file, root, password, expected_sha256=prior_sha256)
+        prior_sha256 = args.expected_policy_sha256
+        profile = load_policy_snapshot(snapshot, root, password)
         if args.action == "set-limit":
             if args.field is None or args.value is None:
                 raise ValueError("--field and --value are required")
@@ -240,6 +245,8 @@ def main(argv=None):
     policy = sub.add_parser("policy", help="Manage encrypted offline wallet policy and verified addresses")
     policy.add_argument("--file", type=Path, required=True)
     policy.add_argument("--action", choices=["init", "show", "set-limit", "verify-address"], required=True)
+    policy.add_argument("--expected-policy-sha256",
+                        help="Independently recorded SHA-256; required for every action except init")
     policy.add_argument("--field", choices=["evm_max_value_wei", "evm_max_fee_wei",
                                           "btc_max_fee_sats", "btc_max_fee_rate_sat_vb"])
     policy.add_argument("--value", type=int)
@@ -275,9 +282,10 @@ def main(argv=None):
             mnemonic = _ask(getpass.getpass, "Paper BIP39 words (hidden input): ", PAPER_SECONDS)
             bip39_passphrase = _ask(getpass.getpass, "Paper BIP39 passphrase (Enter if none): ")
             _approve("RESTORE TESTNET WALLET")
+            password = _password(confirm=True)
+            _live_appliance_guard()
             info = restore_paper_wallet(args.vault, mnemonic, bip39_passphrase,
-                                        args.expected_btc, args.expected_evm,
-                                        _password(confirm=True))
+                                        args.expected_btc, args.expected_evm, password)
             print("Restored vault after BOTH independently recorded addresses matched.")
             print(json.dumps(info, indent=2))
             return 0
@@ -337,7 +345,7 @@ def main(argv=None):
             reviewed = review_evm_transaction(raw, args.to, args.wei)
             snapshot = _signing_policy_snapshot(args)
             root = _wallet_root(args)
-            profile = load_policy_snapshot(snapshot, root, _password())
+            profile = load_policy_snapshot(snapshot, root, _password(label=POLICY_PROMPT))
             print("NETWORK: ETHEREUM SEPOLIA (chainId 11155111) — NOT MAINNET")
             _display_policy_and_confirm(root, reviewed, profile, kind="evm")
             _approve(f"SEPOLIA {reviewed['recipient'][-8:]} {reviewed['value_wei']}")
@@ -357,7 +365,7 @@ def main(argv=None):
             root = _wallet_root(args)
             reviewed = review_btc_psbt(root, encoded, args.to, args.sats,
                                        args.max_fee_sats, args.change_index)
-            profile = load_policy_snapshot(snapshot, root, _password())
+            profile = load_policy_snapshot(snapshot, root, _password(label=POLICY_PROMPT))
             print("NETWORK: BITCOIN TESTNET — NOT MAINNET")
             _display_policy_and_confirm(root, reviewed, profile, kind="btc")
             _approve(f"BTC TESTNET {reviewed['recipient'][-8:]} {reviewed['amount_sats']} {reviewed['fee_sats']}")

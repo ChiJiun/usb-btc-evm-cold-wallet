@@ -215,7 +215,7 @@ def test_cli_never_calls_signer_without_exact_attended_confirmation(monkeypatch,
     monkeypatch.setattr(cli, "review_evm_transaction", lambda *a: reviewed)
     monkeypatch.setattr(cli, "_signing_policy_snapshot", lambda *a: b"trusted snapshot")
     monkeypatch.setattr(cli, "_wallet_root", lambda *a: object())
-    monkeypatch.setattr(cli, "_password", lambda *a: "test")
+    monkeypatch.setattr(cli, "_password", lambda *_a, **_k: "test")
     monkeypatch.setattr(cli, "load_policy_snapshot", lambda *a: {})
     monkeypatch.setattr(cli, "_display_policy_and_confirm", lambda *a, **k: None)
     monkeypatch.setattr("builtins.input", lambda _prompt: "WRONG CONFIRMATION")
@@ -247,7 +247,7 @@ def test_cli_rechecks_before_and_after_signing_and_never_writes_on_failed_audit(
                         lambda *a: {"recipient": "0x000000000000000000000000000000000000dEaD", "value_wei": 1})
     monkeypatch.setattr(cli, "_signing_policy_snapshot", lambda *a: b"trusted snapshot")
     monkeypatch.setattr(cli, "_wallet_root", lambda *a: object())
-    monkeypatch.setattr(cli, "_password", lambda *a: "test")
+    monkeypatch.setattr(cli, "_password", lambda *_a, **_k: "test")
     monkeypatch.setattr(cli, "load_policy_snapshot", lambda *a: {})
     monkeypatch.setattr(cli, "_display_policy_and_confirm", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_approve", lambda *a: None)
@@ -321,3 +321,57 @@ def test_unattended_prompt_expires_only_on_the_appliance(monkeypatch):
     monkeypatch.delenv("USB_WALLET_APPLIANCE")
     monkeypatch.setattr(cli.signal, "alarm", lambda _s: pytest.fail("developer host has no timeout"))
     assert cli._ask(lambda _prompt: "ok", "x> ") == "ok"
+
+
+def test_interrupted_pause_still_clears_a_displayed_secret(monkeypatch, capsys):
+    monkeypatch.setattr(appliance, "security_status", lambda: ["PASS: fixture"])
+    monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: None)
+    for error in (KeyboardInterrupt, EOFError):
+        def interrupted(*_args, error=error, **_kwargs):
+            raise error
+
+        monkeypatch.setattr("builtins.input", interrupted)
+        with pytest.raises(error):
+            appliance._run_cli(["addresses"])
+        assert capsys.readouterr().out.endswith("\033[H\033[2J\033[3J")
+        # Ctrl-C reaches the console while the child still shows the words.
+        monkeypatch.setattr(appliance.subprocess, "run", interrupted)
+        with pytest.raises(error):
+            appliance._run_cli(["init"])
+        assert capsys.readouterr().out == "\033[H\033[2J\033[3J"
+        monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: None)
+
+
+def test_console_silences_kernel_messages_before_the_first_prompt(monkeypatch, tmp_path):
+    printk = tmp_path / "printk"
+    monkeypatch.setattr(appliance, "KERNEL_PRINTK", printk)
+    monkeypatch.setattr(appliance, "security_status", lambda: ["FAIL: fixture"])
+    monkeypatch.setattr(appliance, "_signal_console_ready", lambda **_k: None)
+
+    def first_prompt(_prompt):
+        assert printk.read_text() == "1"
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", first_prompt)
+    with pytest.raises(EOFError):
+        appliance.main()
+    monkeypatch.setattr(appliance, "KERNEL_PRINTK", tmp_path / "missing" / "printk")
+    appliance._quiet_kernel_console()  # must never stop the console
+
+
+def test_recovery_rechecks_the_live_system_before_writing(monkeypatch, tmp_path, capsys):
+    checks = []
+
+    def guard():
+        checks.append(True)
+        if len(checks) == 2:
+            raise ValueError("live audit changed")
+
+    monkeypatch.setattr(cli, "_live_appliance_guard", guard)
+    monkeypatch.setattr(cli, "_ask", lambda *_a: "fixture")
+    monkeypatch.setattr(cli, "_approve", lambda _text: None)
+    monkeypatch.setattr(cli, "_password", lambda confirm=False: "fixture passphrase")
+    monkeypatch.setattr(cli, "restore_paper_wallet", lambda *_a: pytest.fail("vault written after failed audit"))
+    assert cli.main(["--vault", str(tmp_path / "wallet.vault"), "recover", "--offline-ack",
+                     "--i-have-paper-backup", "--expected-btc", "tb1q", "--expected-evm", "0x"]) == 1
+    assert "live audit changed" in capsys.readouterr().err

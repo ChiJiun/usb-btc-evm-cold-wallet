@@ -128,7 +128,7 @@ def test_cli_rejects_wrong_policy_anchor_before_signing(tmp_path, monkeypatch):
     tx.write_text(json.dumps(TX))
     out = tmp_path / "not-signed.json"
     monkeypatch.setattr(cli, "_wallet_root", lambda _args: ROOT)
-    monkeypatch.setattr(cli, "_password", lambda: PASSWORD)
+    monkeypatch.setattr(cli, "_password", lambda **_kwargs: PASSWORD)
     monkeypatch.setattr(cli, "_approve", lambda _: pytest.fail("No approval before matching policy anchor"))
     monkeypatch.setattr(cli, "sign_evm", lambda *_a, **_kw: pytest.fail("Never sign with wrong policy anchor"))
     args = [
@@ -206,7 +206,7 @@ def test_cli_policy_mutation_emits_new_trusted_anchor(tmp_path, monkeypatch, cap
     policy = tmp_path / "wallet.vault.policy"
     monkeypatch.setattr(cli, "_wallet_root", lambda _args: ROOT)
     confirmed = []
-    monkeypatch.setattr(cli, "_password", lambda confirm=False: confirmed.append(confirm) or PASSWORD)
+    monkeypatch.setattr(cli, "_password", lambda confirm=False, label=None: confirmed.append(confirm) or PASSWORD)
     monkeypatch.setattr(cli, "_approve", lambda _text: None)
     prefix = ["--vault", str(wallet), "policy", "--file", str(policy)]
     assert cli.main([*prefix, "--action", "init"]) == 0
@@ -215,9 +215,36 @@ def test_cli_policy_mutation_emits_new_trusted_anchor(tmp_path, monkeypatch, cap
     assert first in capsys.readouterr().out
     assert cli.main([
         *prefix, "--action", "set-limit", "--field", "evm_max_value_wei",
-        "--value", "12345",
+        "--value", "12345", "--expected-policy-sha256", first,
     ]) == 0
     second = hashlib.sha256(policy.read_bytes()).hexdigest()
     assert first != second
     output = capsys.readouterr().out
     assert second in output and "record independently" in output
+
+
+@pytest.mark.parametrize("action", [
+    ["show"],
+    ["set-limit", "--field", "evm_max_value_wei", "--value", "5"],
+    ["verify-address", "--network", "sepolia", "--address", RECIPIENT, "--label", "Alice"],
+])
+def test_rolled_back_policy_cannot_be_shown_edited_or_reanchored(tmp_path, monkeypatch, capsys, action):
+    """A malicious PC restores an older policy that still decrypts correctly."""
+    policy = tmp_path / "wallet.vault.policy"
+    save_profile(policy, default_profile(ROOT), ROOT, PASSWORD)
+    old = policy.read_bytes()
+    monkeypatch.setattr(cli, "_wallet_root", lambda _args: ROOT)
+    monkeypatch.setattr(cli, "_password", lambda **_kwargs: PASSWORD)
+    monkeypatch.setattr(cli, "_approve", lambda _text: None)
+    prefix = ["--vault", str(tmp_path / "wallet.vault"), "policy", "--file", str(policy)]
+    assert cli.main([*prefix, "--expected-policy-sha256", hashlib.sha256(old).hexdigest(),
+                     "--action", "set-limit", "--field", "evm_max_value_wei", "--value", "1000"]) == 0
+    paper = hashlib.sha256(policy.read_bytes()).hexdigest()
+    policy.write_bytes(old)
+    capsys.readouterr()
+    monkeypatch.setattr(cli, "_wallet_root", lambda _args: pytest.fail("must refuse before unlock"))
+    for anchor in (["--expected-policy-sha256", paper], []):
+        assert cli.main([*prefix, *anchor, "--action", *action]) == 1
+        output = "".join(capsys.readouterr())
+        assert hashlib.sha256(old).hexdigest() not in output and "POLICY SHA256" not in output
+        assert policy.read_bytes() == old

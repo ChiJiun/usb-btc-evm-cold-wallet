@@ -376,6 +376,9 @@ def test_signed_file_is_written_next_to_its_request(monkeypatch, tmp_path):
     assert calls[0][calls[0].index("--out") + 1] == str(request.with_name("evm.signed.json"))
 
 
+ANCHOR = "a" * 64
+
+
 def test_paper_restore_needs_both_addresses_and_never_overwrites(monkeypatch, tmp_path):
     vault = tmp_path / "wallet.vault"
     monkeypatch.setattr(appliance, "VAULT", vault)
@@ -392,12 +395,13 @@ def test_paper_restore_needs_both_addresses_and_never_overwrites(monkeypatch, tm
 
 
 @pytest.mark.parametrize("answers,expected", [
-    (["a"], ["show"]),
-    (["b", "3", "20000"], ["set-limit", "--field", "btc_max_fee_sats", "--value", "20000"]),
-    (["c", "tb1qfriend", "--label"], ["verify-address", "--network", "bitcoin-testnet",
+    (["a", ANCHOR], ["show"]),
+    (["b", "3", "20000", ANCHOR], ["set-limit", "--field", "btc_max_fee_sats", "--value", "20000"]),
+    (["c", "tb1qfriend", "--label", ANCHOR], ["verify-address", "--network", "bitcoin-testnet",
                                        "--address=tb1qfriend", "--label=--label"]),
-    (["c", "0xFriend", "Alice"], ["verify-address", "--network", "sepolia",
+    (["c", "0xFriend", "Alice", ANCHOR], ["verify-address", "--network", "sepolia",
                                    "--address=0xFriend", "--label=Alice"]),
+    (["a", ""], None), (["b", "3", "20000", "A" * 64], None), (["c", "0xFriend", "Alice", "0" * 63], None),
     (["b", "5", "1"], None), (["b", "1", "-1"], None), (["b", "1", ""], None), (["x"], None),
 ])
 def test_policy_maintenance_menu_routes_only_known_actions(monkeypatch, tmp_path, answers, expected):
@@ -414,5 +418,5 @@ def test_policy_maintenance_menu_routes_only_known_actions(monkeypatch, tmp_path
     policy = tmp_path / "wallet.vault.policy"
     policy.write_text("fixture")
     appliance._maintain_policy()
-    prefix = ["policy", "--file", str(policy), "--action"]
+    prefix = ["policy", "--file", str(policy), "--expected-policy-sha256", ANCHOR, "--action"]
     assert calls == ([] if expected is None else [[*prefix, *expected]])

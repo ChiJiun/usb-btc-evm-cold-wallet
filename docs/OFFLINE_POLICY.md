@@ -16,13 +16,17 @@ An encrypted policy profile is **required** for signing. A missing, corrupted, w
 ```sh
 usb-cold-wallet --vault /mnt/cold-vault/wallet.vault policy \
   --file /mnt/cold-vault/wallet.vault.policy --action set-limit \
-  --field evm_max_fee_wei --value 1000000000000000
+  --field evm_max_fee_wei --value 1000000000000000 \
+  --expected-policy-sha256 64_HEX_CHARACTERS
 
 usb-cold-wallet --vault /mnt/cold-vault/wallet.vault policy \
   --file /mnt/cold-vault/wallet.vault.policy --action verify-address \
   --network sepolia --address 0x000000000000000000000000000000000000dEaD \
-  --label "My test address"
+  --label "My test address" \
+  --expected-policy-sha256 64_HEX_CHARACTERS
 ```
+
+`show`, `set-limit` and `verify-address` require the independently recorded current SHA-256, exactly like signing. Otherwise an older policy restored by a malicious PC could be edited and re-anchored as trusted.
 
 Every `policy init`, `set-limit`, and `verify-address` action prints a **new encrypted policy SHA-256**. After every change, record that exact value on **separate trusted paper/metal storage**; the previously recorded digest becomes obsolete. Never fetch the expected hash from USB-A/USB-B while signing. The command refuses to sign if the current independently supplied digest differs.
 

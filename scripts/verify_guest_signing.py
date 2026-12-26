@@ -12,6 +12,7 @@ broadcast, and every wallet here is disposable.
 from __future__ import annotations
 
 import json
+import mmap
 from pathlib import Path
 import re
 import shutil
@@ -114,6 +115,7 @@ class Guest:
             wait_for_boot_console(self.serial, self.process, attach=True)
             self.expect(MENU)
         except BaseException:
+            self.diagnose()
             self.stop()
             raise
 
@@ -160,7 +162,7 @@ class Guest:
         self.answer("Vault encryption passphrase: ", PASSPHRASE, hidden=True)
         self.answer("Optional BIP39 passphrase (Enter if none): ", "", hidden=True)
         if policy:
-            self.answer("Vault encryption passphrase: ", PASSPHRASE, hidden=True)
+            self.answer("Policy passphrase: ", PASSPHRASE, hidden=True)
 
     def approve(self, challenge):
         self.answer(f"type '{challenge}': ", challenge)
@@ -176,6 +178,14 @@ class Guest:
         require(self.process.wait(timeout=60) == 0, "guest poweroff returned nonzero")
         require("Power down" in self.serial.read_text(errors="replace"), "guest lacks kernel poweroff evidence")
         self.qmp.close()
+
+    def diagnose(self):
+        if hasattr(self, "qmp") and self.process.poll() is None:
+            text = self.screen()
+            print("(screen withheld: shows a mnemonic)" if "never photograph" in text else text)
+        for path, limit in ((self.serial, 8192), (self.log, 4096)):
+            if path.exists():
+                print(path.read_text(errors="replace")[-limit:])
 
     def stop(self):
         if self.process.poll() is None:
@@ -197,6 +207,12 @@ def mtools(command, image, *arguments):
     """Act as the Windows PC: only TX_TRANSFER, only while the guest is off."""
     return subprocess.run([command, "-i", f"{image}@@{transfer_offset(image)}", *map(str, arguments)],
                           check=True, capture_output=True).stdout
+
+
+def contains(path, needle):
+    """Search every partition, including deleted and unallocated sectors."""
+    with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        return data.find(needle) != -1
 
 
 class SyntheticRpc:
@@ -273,6 +289,12 @@ def export_watch_only(guest):
     guest.finish("PUBLIC watch-only envelope written")
 
 
+def show_policy(guest, anchor):
+    guest.answer(MENU, "10")
+    guest.answer("Select a, b or c: ", "a")
+    guest.answer("(64 lowercase hex): ", anchor)
+
+
 def select(guest, name):
     text = guest.expect("Select file number: ")
     choice = re.search(rf"(\d+)\. {re.escape(name)}", text)
@@ -328,7 +350,12 @@ def main():
             wei, pending = evm.pending["tx"]["value"], btc.pending_view()
             stale = ("0" if anchor[0] != "0" else "1") + anchor[1:]
             sign_evm(guest, "sepolia-request.json", stale, wei)
-            guest.finish("ERROR:")
+            guest.finish("mismatched policy anchor")
+            show_policy(guest, stale)
+            guest.finish("mismatched policy anchor")
+            show_policy(guest, anchor)
+            guest.unlock(policy=True)
+            guest.finish(anchor)
             sign_evm(guest, "sepolia-request.json", anchor, wei)
             guest.unlock(policy=True)
             guest.approve("UNVERIFIED RECIPIENT")
@@ -352,16 +379,11 @@ def main():
             require(btc.accept_signed(signed[1])["stage"] == "verified", "BTC signature not verified")
             for secret in (mnemonic, PASSPHRASE):
                 require(secret not in serial, "secret reached the serial log")
-                require(not any(secret.encode() in data for data in (watch_only, *signed)),
-                        "secret reached TX_TRANSFER")
+                require(not contains(image, secret.encode()), "secret stored unencrypted on the USB")
             print("PASS: restarted Companion verified both guest signatures against the original requests")
         except BaseException:
             if guest is not None:
-                if guest.process.poll() is None:
-                    text = guest.screen()
-                    print("(screen withheld: shows a mnemonic)" if "never photograph" in text else text)
-                print(guest.serial.read_text(errors="replace")[-8192:])
-                print(guest.log.read_text(errors="replace")[-4096:])
+                guest.diagnose()
             raise
         finally:
             if guest is not None:
