@@ -536,6 +536,7 @@ def test_workload_classifier_tracks_exact_offline_installer_allowlist():
 
 @pytest.mark.parametrize(("path", "expected"), [
     ("src/usb_cold_wallet/btc.py", ("live_usb", "btc_core", "btc_fuzz", "qr")),
+    ("src/usb_cold_wallet/psbt_framing.py", ("live_usb", "windows", "btc_core", "btc_fuzz", "qr")),
     ("src/usb_cold_wallet/gui.py", ("live_usb", "windows", "vfat")),
     ("src/usb_cold_wallet/cross_boot.py", ("live_usb", "windows")),
     ("scripts/ci_checks.py", ("live_usb_smoke", "qr", "native_qr", "windows", "snap", "btc_core", "btc_fuzz", "vfat")),
