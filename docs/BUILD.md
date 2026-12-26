@@ -162,11 +162,11 @@ The current single-USB branch builds a deterministic GPT layout:
 | 3 | 512 MiB | Microsoft Basic Data | `TX_TRANSFER` | Windows/Linux transaction exchange and Portable Companion |
 
 The Portable Companion integration path is fixed at
-`TX_TRANSFER:/COMPANION/usb-cold-companion.exe`; transaction files live below
-`TX_TRANSFER:/TRANSACTIONS/`. This branch deliberately does not copy a Windows
-binary from an unverified build. After the portable packaging artifact and PR
-#68 image-artifact pipeline are merged, the integration job must insert the
-already-verified EXE before final image hashing/reproducibility verification.
+`TX_TRANSFER:/COMPANION/USBColdCompanion.exe`; transaction files live in
+`TX_TRANSFER:/TRANSACTIONS/` or the partition root. The image deliberately
+contains no Windows binary: the EXE is not reproducible yet, so embedding it
+would break the two-clean-build comparison. The user verifies its SHA-256 and
+copies it (see [USB_SETUP.md](USB_SETUP.md)).
 
 A normal USB has no hardware write protection. The Linux GPT type merely keeps
 `COLD_VAULT` out of ordinary Windows drive-letter mounting; an administrator,

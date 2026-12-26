@@ -40,9 +40,11 @@
 
 完成後，平常只需在 Windows 開啟 Companion；要轉帳時才重新啟動 USB 簽章系統。完整版本預計將 **Live OS、加密 Vault、交易交換區和 Windows Portable App** 封裝在同一支 USB 上，無須自行安裝 Python/Node。
 
-### B. 現階段開發版：從原始碼建置並刷入空白 USB
+### B. 現階段開發版（測試網）
 
-目前 `main` 尚無完成整合與實機驗收的單 USB 發行映像。Buildroot 開機、安全稽核與映像建置仍在 [PR #7](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/7) 驗證，請參照其最新分支與 CI 文件，**不要把 PR #9 舊版建置指令或模擬器開機結果當成正式實體 USB 驗收**。目前開發映像採系統 USB＋獨立資料交換 USB；單 USB 交換區與 Windows 程式整合仍由 [#37](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/37) 追蹤。[PR #50](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/50) 的 Windows 免安裝 EXE 已通過 GitHub Windows runner 執行測試，但仍在 Review，尚未整合進單 USB 映像。
+目前沒有正式 Release，但 `main` 的 CI 會產出經兩次獨立建置比對與模擬器開機驗證的單 USB 測試網映像，以及 Windows 免安裝的 Companion。取得、刷寫與完整操作步驟見 **[單 USB 製作與使用手冊](docs/USB_SETUP.md)**。
+
+實體 USB 開機與真實測試網交易仍待驗收（[#43](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/43)）；模擬器結果不等於實機驗收。
 
 ## 一支 USB 如何運作？
 
@@ -163,10 +165,10 @@ Windows：開啟 USB 上的 Companion
 | 模組 | 已合併功能 | 尚待整合／驗收 |
 | --- | --- | --- |
 | **簽章核心** | BTC testnet BIP84／PSBT v0、Sepolia EIP-1559、加密 Vault 與安全測試 | BTC／ETH 主網、ERC-20、進階合約仍未開放 |
-| **Online Companion** | BTC／Sepolia watch-only、交易建立、簽章核對與人工廣播（[PR #26](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/26)） | Windows EXE [PR #50](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/50) 已合併並通過 CI；單 USB 跨開機實機整合尚未完成 |
+| **Online Companion** | BTC／Sepolia watch-only、交易建立、簽章核對與人工廣播（[PR #26](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/26)） | Windows EXE [PR #50](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/50) 已合併；重新開機後可由待簽檔恢復交易，實機跨開機尚未驗收 |
 | **Offline GUI／Policy／Session** | 已合併交易核對與簽章 GUI、政策及鎖定 Session 模組（[PR #40](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/40)、[PR #28](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/28)、[PR #29](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/29)） | 正式 USB 上開機、GUI 操作與故障實測 |
 | **USB／QR** | 紙本復原、USB 交換、QR 與整合測試（[PR #11](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/11)、[PR #27](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/27)、[PR #42](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/42)、[PR #49](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/49)） | 單 USB 跨開機與雙機攝影機真實 E2E、標準 UR 互通 |
-| **Live USB／MetaMask** | Buildroot 開發分支；MetaMask 原生 QR 程式 [PR #31](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/31) 已合併 | Live USB [PR #7](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/7) 與選用 Snap [PR #30](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/pull/30) 尚未合併；實機驗收未完成 |
+| **Live USB** | 單 USB Buildroot 映像：建立／紙本復原錢包、政策、匯出公開帳戶、BTC 與 Sepolia 簽署的文字選單；CI 兩次獨立建置並在模擬器開機 | 實體 USB 開機、斷電與真實測試網交易（[#43](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/43)） |
 
 **通過 CI 不代表實體 USB 安全或主網交易可用。** Beta／RC／v1.0 依 [Release Roadmap #47](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/47) 和 [#24](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/issues/24) 的證據與發行閘門驗收。
 
