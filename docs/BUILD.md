@@ -9,7 +9,7 @@ The appliance build fixes:
 - Python target: CPython `3.14`
 - `embit`: `0.8.0` source tarball
 - `eth-account`: `0.14.0`
-- `cryptography`: `50.0.2` (kept in sync with the hardened main project dependency)
+- `cryptography`: `51.0.1` (kept in sync with the hardened main project dependency)
 - every transitive target wheel filename + SHA-256
 - a fixed `SOURCE_DATE_EPOCH` for generated metadata
 
