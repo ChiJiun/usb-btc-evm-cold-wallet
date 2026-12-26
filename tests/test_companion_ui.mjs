@@ -51,6 +51,8 @@ function harness(){
       confirmed_sats:500000,confirmed_utxo_count:1,fee_rate_sat_vb:2,scan_receive_addresses:1,scan_change_addresses:20};
     else if(path==="/api/prepare"){evmPending=makePending();data={pending:evmPending};}
     else if(path==="/api/btc/prepare"){btcPending=makeBtc();data={pending:btcPending,envelope:{kind:"btc-request",payload:"safe"}};}
+    else if(path==="/api/resume"){evmPending=makePending();data=evmPending;}
+    else if(path==="/api/btc/resume"){btcPending=makeBtc();data=btcPending;}
     else if(path==="/api/request-raw")return {ok:true,text:async()=>"{\"value\":123456789012345678}"};
     else if(path==="/api/btc/request")data={kind:"btc-request",payload:"safe"};
     else if(path==="/api/accept"){evmPending={...evmPending,stage:"verified",tx_hash:"0x"+"b".repeat(64)};data=evmPending;}
@@ -113,6 +115,26 @@ test("EVM precise Wei, user review gate, signed verification and explicit broadc
   h.element("broadcastBtn").dispatch("click");await h.tick();
   assert.equal(h.calls.filter(c=>c.path==="/api/broadcast").length,1);
   assert.equal(h.element("broadcastBtn").disabled,true);
+});
+test("restart can resume both requests without granting download or broadcast",async()=>{
+  const h=harness();await h.tick();
+  const cases=[["evm","/api/resume","pending","downloadBtn","verifyBtn","broadcastBtn"],
+    ["btc","/api/btc/resume","btcPending","btcDownloadBtn","btcVerifyBtn","btcBroadcastBtn"]];
+  for(const [asset,path,summary,download,verify,broadcast] of cases){
+    const button=h.element(asset+"ResumeBtn");
+    assert.equal(button.disabled,false);
+    button.dispatch("click");await h.tick();
+    assert.equal(h.calls.filter(c=>c.path===path).length,0);
+    assert.match(h.element("message").textContent,/請先選擇檔案/);
+    h.element(asset+"ResumeFile").files=[{size:100,text:async()=>'{"kind":"request"}'}];
+    button.dispatch("click");await h.tick();
+    assert.equal(JSON.parse(h.calls.find(c=>c.path===path).body).raw,'{"kind":"request"}');
+    assert.match(h.element(summary).textContent,/等待離線人工確認/);
+    assert.equal(button.disabled,true);
+    assert.equal(h.element(verify).disabled,false);
+    assert.equal(h.element(download).disabled,true);
+    assert.equal(h.element(broadcast).disabled,true);
+  }
 });
 test("BTC fee summary and review acknowledgement gate",async()=>{
   const h=harness();await h.tick();

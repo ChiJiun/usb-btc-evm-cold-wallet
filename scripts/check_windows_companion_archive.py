@@ -18,6 +18,8 @@ ALLOW = {
     "usb_cold_wallet.companion_core",
     "usb_cold_wallet.companion_btc",
     "usb_cold_wallet.companion_envelope",
+    # Size checks shared with the offline signer; contains no key or signing code.
+    "usb_cold_wallet.psbt_framing",
     # Exact reviewed, static frontend assets bundled by PyInstaller --add-data.
     "usb_cold_wallet.companion_static.index.html",
     "usb_cold_wallet.companion_static.companion.css",

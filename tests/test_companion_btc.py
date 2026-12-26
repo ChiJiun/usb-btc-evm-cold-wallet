@@ -1,7 +1,9 @@
 """Issue #17 BTC testnet tests; public, deliberately compromised test mnemonic."""
+import base64
 import copy
 import json
 import math
+from unittest.mock import patch
 
 import pytest
 from embit import transaction, script, psbt
@@ -9,7 +11,7 @@ from eth_account import Account
 
 from usb_cold_wallet.btc import sign_btc_psbt, review_btc_psbt
 from usb_cold_wallet.companion_btc import (
-    BitcoinCompanion, TestnetEsplora as EsploraClient, MAX_FEE_SATS, _parse_sats
+    BitcoinCompanion, TestnetEsplora as EsploraClient, MAX_FEE_SATS, NETWORK, _parse_sats
 )
 from usb_cold_wallet.companion_core import canonical, pack_envelope, unpack_envelope, parse_watch_only
 from usb_cold_wallet.keys import root_from_mnemonic, watch_only, btc_address, btc_key
@@ -402,3 +404,213 @@ def test_btc_loopback_browser_api_full_flow_and_cross_origin_rejection():
         server.shutdown()
         server.server_close()
         worker.join(5)
+
+
+@pytest.mark.parametrize("sats,amount,has_change", [(150_000, "0.0005", True), (50_300, "0.0005", False)])
+def test_btc_restart_resumes_exported_request_then_verifies_and_broadcasts(sats, amount, has_change):
+    before, _ = companion(sats)
+    before.prepare(TARGET, amount)
+    exported, original = canonical(before.request_envelope()), before.pending_view()
+    assert (original["change_index"] is not None) is has_change
+    signed = canonical(sign_btc_psbt(ROOT, before.pending["psbt_base64"], TARGET, 50_000,
+                                     MAX_FEE_SATS, original["change_index"]))
+
+    after, rpc = companion(sats)
+    with pytest.raises(ValueError, match="No pending"):
+        after.accept_signed(signed)
+    resumed = after.resume(exported)
+    ignored = {"request_id"} if has_change else {"request_id", "fee_rate"}
+    assert {k: v for k, v in resumed.items() if k not in ignored} == {
+        k: v for k, v in original.items() if k not in ignored}
+    assert canonical(after.request_envelope()) == exported
+    with pytest.raises(ValueError, match="previously verified"):
+        after.broadcast()
+    assert rpc.sent == []
+    assert after.accept_signed(signed)["stage"] == "verified"
+    assert after.broadcast()["stage"] == "broadcasted" and len(rpc.sent) == 1
+
+
+def test_btc_resume_rejects_altered_or_foreign_requests():
+    before, _ = companion()
+    before.prepare(TARGET, "0.0005")
+    encoded = before.pending["psbt_base64"]
+
+    def altered(change):
+        parsed = psbt.PSBT.from_string(encoded)
+        change(parsed)
+        return canonical(pack_envelope("btc-request", parsed.to_base64()))
+
+    def swap_outputs(p):
+        p.outputs.reverse()
+
+    def foreign_change(p):
+        p.outputs[1].script_pubkey = script.address_to_scriptpubkey(btc_address(ROOT, 0, 2))
+
+    def excessive_fee(p):
+        p.outputs[1].value -= MAX_FEE_SATS
+
+    def dust_recipient(p):
+        p.outputs[1].value += p.outputs[0].value - 545
+        p.outputs[0].value = 545
+
+    def other_fingerprint(p):
+        for derivation in p.inputs[0].bip32_derivations.values():
+            derivation.fingerprint = b"\x00" * 4
+
+    def other_path(p):
+        for derivation in p.inputs[0].bip32_derivations.values():
+            derivation.derivation[-1] = 1
+
+    def no_path(p):
+        p.inputs[0].bip32_derivations.clear()
+
+    def wrong_witness_value(p):
+        p.inputs[0].witness_utxo.value += 1
+
+    def no_previous(p):
+        p.inputs[0].non_witness_utxo = None
+
+    def locktime(p):
+        p.locktime = 1
+
+    def replaceable(p):
+        p.inputs[0].sequence = 0xFFFFFFFD
+
+    def extra_field(p):
+        p.unknown[b"\xfc\x01"] = b"x"
+
+    changes = (swap_outputs, foreign_change, excessive_fee, dust_recipient, other_fingerprint, other_path,
+               no_path, wrong_witness_value, no_previous, locktime, replaceable, extra_field)
+    assert altered(lambda p: None) == canonical(before.request_envelope())
+    after, _ = companion()
+    for change in changes:
+        raw = altered(change)
+        assert raw != canonical(before.request_envelope()), change.__name__
+        with pytest.raises(ValueError, match="not created by this Companion"):
+            after.resume(raw)
+        assert after.pending is None, change.__name__
+    signed = sign_btc_psbt(ROOT, encoded, TARGET, 50_000, MAX_FEE_SATS, 0)
+    for raw in (b"[]", b"not json", encoded.encode(), canonical(signed),
+                canonical(pack_envelope("btc-request", signed["signed_psbt_base64"]))):
+        with pytest.raises(ValueError):
+            after.resume(raw)
+        assert after.pending is None
+
+    exported = canonical(before.request_envelope())
+    with pytest.raises(ValueError, match="current BTC request"):
+        before.resume(exported)
+    with pytest.raises(ValueError, match="fingerprint"):
+        BitcoinCompanion(FakeEsplora()).resume(exported)
+    stranger = BitcoinCompanion(FakeEsplora())
+    stranger.import_wallet(watch_only(root_from_mnemonic("zoo " * 11 + "wrong"), 3))
+    with pytest.raises(ValueError, match="not created by this Companion"):
+        stranger.resume(exported)
+
+
+def test_btc_resumed_altered_recipient_cannot_adopt_existing_signature():
+    before, _ = companion()
+    before.prepare(TARGET, "0.0005")
+    signed = canonical(sign_btc_psbt(ROOT, before.pending["psbt_base64"], TARGET, 50_000, MAX_FEE_SATS, 0))
+    parsed = psbt.PSBT.from_string(before.pending["psbt_base64"])
+    parsed.outputs[0].script_pubkey = script.address_to_scriptpubkey(btc_address(ROOT, 0, 2))
+    after, _ = companion()
+    after.resume(canonical(pack_envelope("btc-request", parsed.to_base64())))
+    with pytest.raises(ValueError, match="does not match"):
+        after.accept_signed(signed)
+    forged = {**json.loads(signed), "recipient": btc_address(ROOT, 0, 2)}
+    with pytest.raises(ValueError):
+        after.accept_signed(canonical(forged))
+    assert after.pending["stage"] == "prepared"
+
+
+def _claims_huge_counts(raw):
+    """Small valid PSBTs changed to claim billions of inputs or taproot leaves."""
+    leaves = b"\x02" * 32 + b"\x05\xfe\xff\xff\xff\xff"
+    tx_length = len(psbt.PSBT.parse(raw).tx.serialize())
+    assert raw[5:8] == b"\x01\x00" + bytes([tx_length])  # single-byte CompactSize
+    first_input = 8 + tx_length + 1
+    # Hide the same taproot field behind the previous transaction, which embit
+    # reads without honouring the declared length.
+    previous = psbt.PSBT.parse(raw).inputs[0].non_witness_utxo.serialize()
+    entry = b"\x01\x00" + bytes([len(previous)]) + previous
+    assert len(previous) + 39 < 0xFD and raw.count(entry) == 1
+    hidden = previous + b"\x21\x16" + leaves
+    return (raw.replace(entry, b"\x01\x00" + bytes([len(hidden)]) + hidden),
+            raw.replace(entry, b"\x01\x00" + bytes([len(previous) - 4]) + previous[:-4]),
+            raw[:5] + b"\x01\x04\x09\xff" + (2**32).to_bytes(8, "little") + raw[5:],
+            raw[:first_input] + b"\x21\x16" + leaves + raw[first_input:],
+            raw[:-1] + b"\x21\x07" + leaves + raw[-1:])
+
+
+def test_btc_untrusted_psbt_counts_are_bounded_before_embit():
+    before, _ = companion()
+    before.prepare(TARGET, "0.0005")
+    encoded = before.pending["psbt_base64"]
+    signed = sign_btc_psbt(ROOT, encoded, TARGET, 50_000, MAX_FEE_SATS, 0)
+    requests = _claims_huge_counts(base64.b64decode(encoded))
+    responses = _claims_huge_counts(base64.b64decode(signed["signed_psbt_base64"]))
+    after, _ = companion()
+    with patch.object(psbt.PSBT, "read_from") as parse:
+        for raw in requests:
+            hostile = canonical(pack_envelope("btc-request", base64.b64encode(raw).decode()))
+            with pytest.raises(ValueError, match="not created by this Companion"):
+                after.resume(hostile)
+        for raw in responses:
+            with pytest.raises(ValueError, match="canonical signed PSBT"):
+                before.accept_signed(canonical({**signed, "signed_psbt_base64": base64.b64encode(raw).decode()}))
+    parse.assert_not_called()
+    assert after.pending is None and before.pending["stage"] == "prepared"
+
+
+def test_btc_resume_checks_each_fact_of_a_canonical_request():
+    """Every case is byte-canonical, so only the named semantic check can refuse it."""
+    before, _ = companion()
+
+    def lock(branch, index):
+        return script.p2wpkh(before._account().derive(f"{branch}/{index}").key)
+
+    def request(outputs, coins=((0, 0, 150_000),), *, txid=None, repeat=False):
+        funding = transaction.Transaction(version=2, vin=[
+            transaction.TransactionInput(b"\xcd" * 32, 0, sequence=0xFFFFFFFF)
+        ], vout=[transaction.TransactionOutput(sats, lock(branch, index))
+                 for branch, index, sats in coins], locktime=0)
+        picked = [{"txid": txid or funding.txid().hex(), "vout": number, "sats": sats,
+                   "branch": branch, "index": index, "address": lock(branch, index).address(NETWORK)}
+                  for number, (branch, index, sats) in enumerate(coins)]
+        picked += picked if repeat else []
+        built = before._build_psbt(picked, [funding] * len(picked), [
+            transaction.TransactionOutput(sats, target) for target, sats in outputs])
+        return canonical(pack_envelope("btc-request", built.to_base64()))
+
+    pay, change = lock(0, 1), lock(1, 0)
+    normal = [(pay, 50_000), (change, 99_000)]
+    p2sh = script.Script(b"\xa9\x14" + b"\x11" * 20 + b"\x87")
+    after, _ = companion()
+    for good in (request(normal), request(normal, ((1, 19, 150_000),)),
+                 request(normal, ((0, 2, 7_500),) * 20), request([(pay, 546), (change, 149_000)])):
+        assert after.resume(good)["stage"] == "prepared"
+        after.pending = None
+    for raw, reason in (
+        (request(normal, ((0, 0, 7_500),) * 21), "input count"),
+        (request([*normal, (change, 600)]), "output count"),
+        (request(normal, ((0, 3, 150_000),)), "outside this wallet"),
+        (request(normal, ((1, 20, 150_000),)), "outside this wallet"),
+        (request(normal, ((2, 0, 150_000),)), "outside this wallet"),
+        (request(normal, txid="ef" * 32), "outside this wallet"),
+        (request([(pay, 50_000), (change, 249_000)], repeat=True), "Duplicate input"),
+        (request([(p2sh, 50_000), (change, 99_000)]), "P2WPKH"),
+        (request([(change, 50_000), (change, 99_000)]), "not this wallet's change"),
+        (request([(pay, 545), (change, 149_000)]), "outside allowed range"),
+        (request([(pay, 149_000), (change, 545)]), "outside allowed range"),
+        (request([(pay, 50_000), (change, 100_000)]), "outside allowed range"),
+        (request([(pay, 50_000), (change, 100_001)]), "outside allowed range"),
+    ):
+        with pytest.raises(ValueError, match="not created by this Companion") as refused:
+            after.resume(raw)
+        assert reason in str(refused.value.__cause__)
+        assert after.pending is None
+
+
+def test_deeply_nested_json_is_an_ordinary_rejection():
+    with pytest.raises(ValueError, match="Invalid JSON"):
+        companion()[0].resume(b"[" * 100_000)

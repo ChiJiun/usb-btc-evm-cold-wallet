@@ -133,6 +133,7 @@ function renderWallet(data) {
 function renderPending(p) {
   pending=p;
   $("prepareBtn").disabled=!walletLoaded || !!p;
+  $("evmResumeBtn").disabled=!walletLoaded || !!p;
   $("cancelBtn").disabled=!p;
   const prepared=p && p.stage==="prepared";
   const confirmed=prepared&&evmConfirmedKey===requestKey(p);
@@ -225,6 +226,12 @@ $("legacyBtn").addEventListener("click",()=>action(async()=>{
   saveRaw("sepolia-legacy-"+pending.request_id+".json",await rawUnsigned("/api/request-legacy"));
   message("已下載舊版 JSON。請在 main 版離線 signer 使用 --tx；此檔不包含封裝完整性雜湊。");
 }));
+$("evmResumeBtn").addEventListener("click",()=>action(async()=>{
+  const result=await api("/api/resume",{raw:await fileContents("evmResumeFile")});
+  evmConfirmedKey=null;
+  renderPending(result);
+  message("已恢復待簽交易。檔案來源不可信，請重新核對收款地址與金額，再匯入離線簽章檔。");
+}));
 $("verifyBtn").addEventListener("click",()=>action(async()=>{
   const result=await api("/api/accept",{raw:await fileContents("signedFile")});
   renderPending(result);
@@ -267,6 +274,7 @@ function renderBtc(p) {
   btcPending=p;
   const prepared=!!p && p.stage==="prepared";
   $("btcPrepareBtn").disabled=!btcReady || !!p;
+  $("btcResumeBtn").disabled=!btcReady || !!p;
   $("btcRefreshBtn").disabled=!walletLoaded;
   const confirmed=prepared&&btcConfirmedKey===requestKey(p);
   $("btcReview").hidden=!prepared||confirmed;
@@ -368,6 +376,13 @@ $("btcLegacyBtn").addEventListener("click",()=>action(async()=>{
   document.body.append(anchor);anchor.click();anchor.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   message("已下載舊版 PSBT，適用 --psbt 路徑；請離線核對完整交易。");
+}));
+$("btcResumeBtn").addEventListener("click",()=>action(async()=>{
+  const result=await api("/api/btc/resume",{raw:await fileContents("btcResumeFile")});
+  btcExchange=null;
+  btcConfirmedKey=null;
+  renderBtc(result);
+  message("已恢復待簽 BTC 交易。檔案來源不可信，請重新核對收款地址與金額，再匯入離線簽章檔。");
 }));
 $("btcVerifyBtn").addEventListener("click",()=>action(async()=>{
   const result=await api("/api/btc/accept",{raw:await fileContents("btcSignedFile")});
