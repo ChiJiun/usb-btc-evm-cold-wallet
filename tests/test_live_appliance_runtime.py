@@ -178,16 +178,21 @@ def test_appliance_does_not_invoke_cli_after_remount(monkeypatch):
     appliance._run_cli(["sign-evm"])
 
 
-def test_appliance_child_cli_receives_live_audit_requirement(monkeypatch):
+def test_appliance_child_cli_receives_live_audit_requirement(monkeypatch, capsys):
     monkeypatch.setattr(appliance, "security_status", lambda: ["PASS: all safe"])
     captured = []
     monkeypatch.setattr(
         appliance.subprocess, "run",
         lambda *args, **kwargs: captured.append((args, kwargs)) or SimpleNamespace(returncode=0),
     )
+    paused = []
+    monkeypatch.setattr("builtins.input", lambda prompt: paused.append(prompt) or "")
     appliance._run_cli(["addresses"])
     assert captured and captured[0][0][0][-1] == "addresses"
     assert captured[0][1]["env"]["USB_WALLET_APPLIANCE"] == "1"
+    # The result stays readable until Enter, then the screen is cleared.
+    assert paused == [appliance.PAUSE]
+    assert capsys.readouterr().out.endswith("\033[H\033[2J\033[3J")
 
 
 def test_child_cli_audit_refuses_unsafe_environment_before_vault_access(monkeypatch, tmp_path):
@@ -301,3 +306,18 @@ def test_attended_transfer_rescan_requires_live_post_mount_audit(monkeypatch, tm
                      else ["unmount", "mount", "unmount"])
     assert lock.exists() is (not after_ok)
     assert ("TX_TRANSFER mounted." in capsys.readouterr().out) is after_ok
+
+
+def test_unattended_prompt_expires_only_on_the_appliance(monkeypatch):
+    import signal
+    import time
+
+    before = signal.getsignal(signal.SIGALRM)
+    monkeypatch.setenv("USB_WALLET_APPLIANCE", "1")
+    with pytest.raises(ValueError, match="wallet locked"):
+        cli._ask(lambda _prompt: time.sleep(5), "held key> ", 1)
+    assert cli._ask(lambda prompt: prompt + "answer", "x> ", 1) == "x> answer"
+    assert signal.alarm(0) == 0 and signal.getsignal(signal.SIGALRM) is before
+    monkeypatch.delenv("USB_WALLET_APPLIANCE")
+    monkeypatch.setattr(cli.signal, "alarm", lambda _s: pytest.fail("developer host has no timeout"))
+    assert cli._ask(lambda _prompt: "ok", "x> ") == "ok"

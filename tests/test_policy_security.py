@@ -205,10 +205,12 @@ def test_cli_policy_mutation_emits_new_trusted_anchor(tmp_path, monkeypatch, cap
     wallet = tmp_path / "wallet.vault"
     policy = tmp_path / "wallet.vault.policy"
     monkeypatch.setattr(cli, "_wallet_root", lambda _args: ROOT)
-    monkeypatch.setattr(cli, "_password", lambda: PASSWORD)
+    confirmed = []
+    monkeypatch.setattr(cli, "_password", lambda confirm=False: confirmed.append(confirm) or PASSWORD)
     monkeypatch.setattr(cli, "_approve", lambda _text: None)
     prefix = ["--vault", str(wallet), "policy", "--file", str(policy)]
     assert cli.main([*prefix, "--action", "init"]) == 0
+    assert confirmed == [True]  # a typo must not lock the new policy forever
     first = hashlib.sha256(policy.read_bytes()).hexdigest()
     assert first in capsys.readouterr().out
     assert cli.main([

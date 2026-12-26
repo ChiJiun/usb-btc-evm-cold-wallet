@@ -7,6 +7,7 @@ import getpass
 import hashlib
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 from dataclasses import asdict
@@ -23,12 +24,37 @@ from .policy import (
     enforce_review_policy, _bounded_policy_read,
 )
 from .recovery import rehearsal, restore_paper_wallet
+from .signer_session import DEFAULT_IDLE_SECONDS
 from .vault import encrypt_mnemonic, load_vault, new_mnemonic, save_vault
 
 
+PAPER_SECONDS = 1800  # copying or typing 24 paper words takes longer
+
+
+def _prompt_expired(_signum, _frame):
+    raise ValueError("No input for too long; operation cancelled and wallet locked")
+
+
+def _ask(read, prompt, seconds=DEFAULT_IDLE_SECONDS):
+    """Bound every wait on the appliance: an abandoned prompt may hold keys.
+
+    Exiting this one-shot process is the lock. The alarm covers only the human
+    wait, so it can never interrupt signing or a vault/policy write.
+    """
+    if os.environ.get("USB_WALLET_APPLIANCE") != "1":
+        return read(prompt)
+    previous = signal.signal(signal.SIGALRM, _prompt_expired)
+    signal.alarm(seconds)
+    try:
+        return read(prompt)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def _password(confirm=False):
-    first = getpass.getpass("Vault encryption passphrase: ")
-    if confirm and first != getpass.getpass("Repeat passphrase: "):
+    first = _ask(getpass.getpass, "Vault encryption passphrase: ")
+    if confirm and first != _ask(getpass.getpass, "Repeat passphrase: "):
         raise ValueError("Passphrases do not match")
     return first
 
@@ -49,11 +75,11 @@ def _live_appliance_guard() -> None:
 def _wallet_root(args):
     _live_appliance_guard()
     mnemonic = load_vault(args.vault, _password())
-    return root_from_mnemonic(mnemonic, getpass.getpass("Optional BIP39 passphrase (Enter if none): "))
+    return root_from_mnemonic(mnemonic, _ask(getpass.getpass, "Optional BIP39 passphrase (Enter if none): "))
 
 
 def _approve(challenge):
-    if input(f"OFFLINE: independently verify details above; type '{challenge}': ").strip() != challenge:
+    if _ask(input, f"OFFLINE: independently verify details above; type '{challenge}': ").strip() != challenge:
         raise ValueError("Signing canceled: independent confirmation mismatch")
 
 
@@ -108,7 +134,8 @@ def _manage_policy(args) -> int:
         raise ValueError("Encrypted offline policy already exists")
     # The wallet and policy passphrase must be entered on the offline host.
     root = _wallet_root(args)
-    password = _password()
+    # A mistyped policy passphrase could never be opened or replaced again.
+    password = _password(confirm=True) if args.action == "init" else _password()
     if args.action == "init":
         profile = default_profile(root)
         _approve("CREATE OFFLINE POLICY")
@@ -131,7 +158,7 @@ def _manage_policy(args) -> int:
             canonical = normalize_address(args.network, args.address)
             print(f"Check full {args.network} address offline: {canonical}; label: {args.label}")
             _approve("VERIFY FULL ADDRESS")
-            if input("Re-enter full verified address: ").strip() != canonical:
+            if _ask(input, "Re-enter full verified address: ").strip() != canonical:
                 raise ValueError("Full address did not match")
             profile = register_verified_address(profile, root, args.network, canonical, args.label)
             save_profile(args.file, profile, root, password, replace=True,
@@ -231,7 +258,8 @@ def main(argv=None):
             print("\nSECRET: write the following mnemonic on PAPER, never photograph it.\n")
             print(mnemonic)
             print("\nNever store the mnemonic on your transport USB or online computer.")
-            if input("Enter LAST mnemonic word to confirm paper backup: ").strip() != mnemonic.split()[-1]:
+            if _ask(input, "Enter LAST mnemonic word to confirm paper backup: ",
+                    PAPER_SECONDS).strip() != mnemonic.split()[-1]:
                 raise ValueError("Mnemonic not confirmed; no vault written")
             encrypted = encrypt_mnemonic(mnemonic, _password(confirm=True))
             _live_appliance_guard()
@@ -244,8 +272,8 @@ def main(argv=None):
             if args.vault.exists():
                 raise ValueError("Vault exists; recovery refuses to overwrite")
             print("ENTER PAPER WORDS ONLY ON A TRUSTED, PHYSICALLY OFFLINE HOST.")
-            mnemonic = getpass.getpass("Paper BIP39 words (hidden input): ")
-            bip39_passphrase = getpass.getpass("Paper BIP39 passphrase (Enter if none): ")
+            mnemonic = _ask(getpass.getpass, "Paper BIP39 words (hidden input): ", PAPER_SECONDS)
+            bip39_passphrase = _ask(getpass.getpass, "Paper BIP39 passphrase (Enter if none): ")
             _approve("RESTORE TESTNET WALLET")
             info = restore_paper_wallet(args.vault, mnemonic, bip39_passphrase,
                                         args.expected_btc, args.expected_evm,

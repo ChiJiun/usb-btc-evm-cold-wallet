@@ -11,12 +11,12 @@ cat > "$BINARIES_DIR/transfer-part/COMPANION/README.txt" <<'EOF'
 USB BTC+EVM Cold Wallet — Windows Portable Companion location
 
 Expected artifact path:
-  COMPANION/usb-cold-companion.exe
+  COMPANION/USBColdCompanion.exe
 
 This image intentionally does not synthesize or download the Windows executable.
-The verified Portable Companion artifact is inserted by the release/artifact
-integration pipeline after its own packaging checks. TRANSACTIONS/ is the only
-shared transaction exchange directory used across Windows and the cold OS.
+Verify its SHA-256 and copy it here yourself. Put transaction requests in
+TRANSACTIONS/ or in the root of this drive; the cold OS lists both and writes
+each signed file next to its request.
 
 TESTNET DEVELOPMENT BUILD. A normal USB is writable by a hostile/admin Windows
 host and does not provide Secure Boot or hardware write protection.

@@ -406,6 +406,9 @@ def _attended_poweroff() -> None:
         print("Poweroff requested but system is still running; retry option 6.", flush=True)
 
 
+PAUSE = "\nCopy anything you need, then press Enter to clear the screen: "
+
+
 def _run_cli(arguments: list[str]) -> None:
     # Revalidate after user prompts/media selection, not only when the menu
     # was drawn. The child also rechecks while handling sensitive operations.
@@ -417,6 +420,15 @@ def _run_cli(arguments: list[str]) -> None:
         check=False,
         env={**os.environ, "USB_WALLET_APPLIANCE": "1"},
     )
+    # The menu reprints a full page: without a pause a small screen loses the
+    # policy SHA256, addresses or error. Then clear any displayed mnemonic.
+    input(PAUSE)
+    print("\033[H\033[2J\033[3J", end="", flush=True)
+
+
+WATCH_ONLY_EXPORT = "watch-only.json"
+WATCH_ONLY_COUNT = "5"
+SIGNED_SUFFIX = ".signed.json"
 
 
 def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
@@ -428,9 +440,11 @@ def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
         return None
     suffixes = (suffix,) if isinstance(suffix, str) else suffix
     try:
+        folder = TRANSFER / "TRANSACTIONS"
         files = sorted(
-            p for p in TRANSFER.iterdir()
+            p for p in [*TRANSFER.iterdir(), *(folder.iterdir() if folder.is_dir() else ())]
             if p.is_file() and p.name.lower().endswith(suffixes)
+            and p.name.lower() != WATCH_ONLY_EXPORT and not p.name.lower().endswith(SIGNED_SUFFIX)
         )
     except OSError:
         print("TX_TRANSFER could not be read; operation cancelled.")
@@ -439,7 +453,7 @@ def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
         print(f"No matching transfer file ({', '.join(suffixes)}) found.")
         return None
     for index, path in enumerate(files, start=1):
-        print(f"  {index}. {path.name}")
+        print(f"  {index}. {path.relative_to(TRANSFER).as_posix()}")
     try:
         selected = int(input("Select file number: "))
         if not 1 <= selected <= len(files):
@@ -454,7 +468,20 @@ def _new_wallet() -> None:
     if VAULT.exists():
         print("Encrypted vault already exists; refusing to overwrite it.")
         return
+    print("After creation use option 2 and also copy the FIRST BTC and the Sepolia address")
+    print("to the same PAPER: restoring from paper requires both.")
     _run_cli(["init", "--offline-ack", "--i-have-paper-backup"])
+
+
+def _restore_wallet() -> None:
+    """Restore from paper only; the CLI matches both addresses before writing."""
+    if VAULT.exists():
+        print("Encrypted vault already exists; refusing to overwrite it.")
+        return
+    btc = input("First Bitcoin TESTNET receive address copied from PAPER (tb1...): ").strip()
+    evm = input("Sepolia address copied from PAPER (0x...): ").strip()
+    _run_cli(["recover", "--offline-ack", "--i-have-paper-backup",
+              f"--expected-btc={btc}", f"--expected-evm={evm}"])
 
 
 def _addresses() -> None:
@@ -462,10 +489,6 @@ def _addresses() -> None:
         print("Create or restore a test wallet first.")
         return
     _run_cli(["addresses", "--count", "5"])
-
-
-WATCH_ONLY_EXPORT = "watch-only.json"
-WATCH_ONLY_COUNT = "5"
 
 
 def _export_watch_only() -> None:
@@ -496,11 +519,49 @@ def _initialize_policy() -> None:
         return
     policy_path = VAULT.with_name(VAULT.name + ".policy")
     if policy_path.exists() or policy_path.is_symlink():
-        print("Policy exists; refusing overwrite. Use offline policy maintenance separately.")
+        print("Policy exists; refusing overwrite. Use option 10 to view or change it.")
         return
+    print("Enter the vault passphrase, then the policy passphrase twice (it may be the same).")
     _run_cli(["policy", "--file", str(policy_path), "--action", "init"])
     print("After successful initialization, record the printed POLICY SHA256")
     print("independently on paper. Signing never reads that anchor from the USB.")
+
+
+POLICY_LIMITS = ("evm_max_value_wei", "evm_max_fee_wei", "btc_max_fee_sats", "btc_max_fee_rate_sat_vb")
+
+
+def _maintain_policy() -> None:
+    policy_path = VAULT.with_name(VAULT.name + ".policy")
+    if not VAULT.is_file() or not policy_path.is_file():
+        print("Create the wallet (1) and its policy (7) first.")
+        return
+    base = ["policy", "--file", str(policy_path), "--action"]
+    print("  a. Show limits and verified addresses")
+    print("  b. Change one limit")
+    print("  c. Add a recipient address verified offline")
+    choice = input("Select a, b or c: ").strip().lower()
+    if choice == "a":
+        _run_cli([*base, "show"])
+        return
+    if choice == "b":
+        for index, field in enumerate(POLICY_LIMITS, start=1):
+            print(f"  {index}. {field}")
+        selected = input("Select limit number: ").strip()
+        value = input("New maximum (whole number): ").strip()
+        if selected not in ("1", "2", "3", "4") or not re.fullmatch(r"[0-9]{1,30}", value):
+            print("Invalid selection or value; policy unchanged.")
+            return
+        arguments = ["set-limit", "--field", POLICY_LIMITS[int(selected) - 1], "--value", value]
+    elif choice == "c":
+        address = input("Full recipient address (tb1... or 0x...): ").strip()
+        label = input("Label: ").strip()
+        network = "sepolia" if address.startswith("0x") else "bitcoin-testnet"
+        arguments = ["verify-address", "--network", network, f"--address={address}", f"--label={label}"]
+    else:
+        print("Invalid selection.")
+        return
+    print("A successful change prints a NEW policy SHA256: replace the one on paper.")
+    _run_cli([*base, *arguments])
 
 
 def _paper_policy_anchor() -> str | None:
@@ -521,7 +582,7 @@ def _sign_evm() -> None:
     anchor = _paper_policy_anchor()
     if anchor is None:
         return
-    output = TRANSFER / (source.stem + ".signed.json")
+    output = source.with_name(source.stem + SIGNED_SUFFIX)
     # Appliance JSON transport is always the bounded #5/#11 request envelope.
     # Do not pre-read untrusted USB content here and then read it again in the
     # CLI: a malicious device could present different bytes between reads.
@@ -543,7 +604,7 @@ def _sign_btc() -> None:
     anchor = _paper_policy_anchor()
     if anchor is None:
         return
-    output = TRANSFER / (source.stem + ".signed.json")
+    output = source.with_name(source.stem + SIGNED_SUFFIX)
     # The suffix decides only the transport parser. JSON is always a strict
     # btc-request envelope; content is read exactly once by the CLI parser.
     source_flag = "--request" if source.suffix.lower() == ".json" else "--psbt"
@@ -591,6 +652,8 @@ def main() -> int:
         print("6) Power off")
         print("7) Initialize encrypted offline signing policy (record SHA256 on paper)")
         print("8) Export PUBLIC watch-only account to TX_TRANSFER (for Windows Companion)")
+        print("9) Restore wallet from PAPER backup")
+        print("10) View or change signing policy and verified addresses")
         choice = input("> ").strip()
         if choice == "1":
             _new_wallet()
@@ -606,6 +669,10 @@ def main() -> int:
             _initialize_policy()
         elif choice == "8":
             _export_watch_only()
+        elif choice == "9":
+            _restore_wallet()
+        elif choice == "10":
+            _maintain_policy()
         elif choice == "6":
             shutdown_requested = True
             _attended_poweroff()

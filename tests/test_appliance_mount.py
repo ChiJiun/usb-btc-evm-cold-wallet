@@ -304,6 +304,8 @@ def test_export_watch_only_cli_end_to_end_is_public_and_create_only(tmp_path, mo
     text = json.dumps(payload)
     assert "tpub" in text
     assert "tprv" not in text and "abandon" not in text and password not in text
+    console = "".join(capsys.readouterr())
+    assert "tpub" in console and "abandon" not in console and password not in console
 
     assert cli.main(args) == 1
     assert target.read_bytes() == exported
@@ -345,3 +347,72 @@ def test_initialize_policy_never_overwrites_existing_policy(monkeypatch, tmp_pat
     called.clear()
     appliance._initialize_policy()
     assert not called
+
+
+def test_file_selector_offers_requests_from_both_folders_only(monkeypatch, tmp_path, capsys):
+    folder = tmp_path / "TRANSACTIONS"
+    folder.mkdir()
+    for path in (tmp_path / "a.json", folder / "b.json", tmp_path / "watch-only.json",
+                 folder / "a.signed.json", tmp_path / "README.txt"):
+        path.write_text("fixture")
+    monkeypatch.setattr(appliance, "TRANSFER", tmp_path)
+    monkeypatch.setattr(appliance, "mount_transfer", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "2")
+    offered = {path.name for path in (tmp_path / "a.json", folder / "b.json")}
+    selected = appliance._select_file(".json")
+    out = capsys.readouterr().out
+    assert selected.name in offered and "TRANSACTIONS/b.json" in out
+    assert "watch-only" not in out and "signed" not in out and "  3." not in out
+
+
+def test_signed_file_is_written_next_to_its_request(monkeypatch, tmp_path):
+    request = tmp_path / "TRANSACTIONS" / "evm.json"
+    monkeypatch.setattr(appliance, "_select_file", lambda _suffix: request)
+    answers = iter(["0x000000000000000000000000000000000000dEaD", "1000", "a" * 64])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    calls = []
+    monkeypatch.setattr(appliance, "_run_cli", calls.append)
+    appliance._sign_evm()
+    assert calls[0][calls[0].index("--out") + 1] == str(request.with_name("evm.signed.json"))
+
+
+def test_paper_restore_needs_both_addresses_and_never_overwrites(monkeypatch, tmp_path):
+    vault = tmp_path / "wallet.vault"
+    monkeypatch.setattr(appliance, "VAULT", vault)
+    calls = []
+    monkeypatch.setattr(appliance, "_run_cli", calls.append)
+    answers = iter(["tb1qpaper", "0xPaper"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    appliance._restore_wallet()
+    assert calls == [["recover", "--offline-ack", "--i-have-paper-backup",
+                      "--expected-btc=tb1qpaper", "--expected-evm=0xPaper"]]
+    vault.write_text("existing encrypted test fixture")
+    appliance._restore_wallet()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("answers,expected", [
+    (["a"], ["show"]),
+    (["b", "3", "20000"], ["set-limit", "--field", "btc_max_fee_sats", "--value", "20000"]),
+    (["c", "tb1qfriend", "--label"], ["verify-address", "--network", "bitcoin-testnet",
+                                       "--address=tb1qfriend", "--label=--label"]),
+    (["c", "0xFriend", "Alice"], ["verify-address", "--network", "sepolia",
+                                   "--address=0xFriend", "--label=Alice"]),
+    (["b", "5", "1"], None), (["b", "1", "-1"], None), (["b", "1", ""], None), (["x"], None),
+])
+def test_policy_maintenance_menu_routes_only_known_actions(monkeypatch, tmp_path, answers, expected):
+    vault = tmp_path / "wallet.vault"
+    monkeypatch.setattr(appliance, "VAULT", vault)
+    calls = []
+    monkeypatch.setattr(appliance, "_run_cli", calls.append)
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(replies))
+    appliance._maintain_policy()
+    vault.write_text("fixture")
+    appliance._maintain_policy()
+    assert calls == []  # wallet and policy must both exist first
+    policy = tmp_path / "wallet.vault.policy"
+    policy.write_text("fixture")
+    appliance._maintain_policy()
+    prefix = ["policy", "--file", str(policy), "--action"]
+    assert calls == ([] if expected is None else [[*prefix, *expected]])
