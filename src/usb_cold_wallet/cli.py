@@ -29,7 +29,7 @@ from .vault import encrypt_mnemonic, load_vault, new_mnemonic, save_vault
 
 
 PAPER_SECONDS = 1800  # copying or typing 24 paper words takes longer
-POLICY_PROMPT = "Policy passphrase: "
+POLICY_PROMPT = "Policy encryption passphrase: "
 
 
 def _prompt_expired(_signum, _frame):

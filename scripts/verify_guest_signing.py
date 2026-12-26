@@ -162,7 +162,7 @@ class Guest:
         self.answer("Vault encryption passphrase: ", PASSPHRASE, hidden=True)
         self.answer("Optional BIP39 passphrase (Enter if none): ", "", hidden=True)
         if policy:
-            self.answer("Policy passphrase: ", PASSPHRASE, hidden=True)
+            self.answer("Policy encryption passphrase: ", PASSPHRASE, hidden=True)
 
     def approve(self, challenge):
         self.answer(f"type '{challenge}': ", challenge)

@@ -171,7 +171,7 @@ def test_companion_usb_cli_policy_btc_sign_broadcast_end_to_end(tmp_path, monkey
     incoming, outgoing = tmp_path / "unsigned.json", tmp_path / "signed.json"
     write_exchange(incoming, "btc-request", decoded)
     monkeypatch.setattr(cli.getpass, "getpass",
-                        lambda prompt: password if prompt.startswith("Vault") else "")
+                        lambda prompt: password if prompt.startswith(("Vault", "Policy")) else "")
     monkeypatch.setattr("builtins.input",
                         lambda prompt: prompt.split("type '", 1)[1].split("'", 1)[0])
     assert cli.main([
