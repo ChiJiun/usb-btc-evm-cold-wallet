@@ -92,6 +92,11 @@ def screen_text(memory, origin, cursor):
                           for i, row in enumerate(rows))
 
 
+def unwrapped(text):
+    """A line that wraps exactly at a space looks like a short line; undo that."""
+    return text.replace("\n", " ")
+
+
 class Guest:
     def __init__(self, image, directory):
         self.serial, self.memory = directory / "serial.log", directory / "vga.bin"
@@ -143,7 +148,7 @@ class Guest:
         deadline = time.monotonic() + timeout
         while True:
             text = self.screen()
-            if text.endswith(prompt):
+            if text.endswith(prompt) or unwrapped(text).endswith(prompt):
                 return text
             require(self.process.poll() is None, "QEMU exited while waiting for a prompt")
             require(time.monotonic() < deadline, f"guest never showed prompt {prompt!r}")
@@ -158,7 +163,7 @@ class Guest:
         if not hidden:
             self.expect(prompt + text, 15)
         elif text:
-            require(self.screen().endswith(prompt), "hidden input was shown on the screen")
+            require(unwrapped(self.screen()).endswith(prompt), "hidden input was shown on the screen")
         self.qmp.run("send-key", keys=[{"type": "qcode", "data": "ret"}], **{"hold-time": 40})
         return shown
 
@@ -174,7 +179,7 @@ class Guest:
     def finish(self, *evidence):
         output = self.answer(PAUSE, "")
         for expected in evidence:
-            require(expected in output, f"guest output lacks {expected!r}")
+            require(expected in unwrapped(output), f"guest output lacks {expected!r}")
         return output
 
     def power_off(self):

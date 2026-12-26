@@ -25,6 +25,15 @@ def test_screen_text_joins_wrapped_prompt_and_stops_at_cursor(origin):
     assert text == "\n=== menu ===\n" + prompt
 
 
+def test_input_wrapped_exactly_at_a_space_is_still_recognized():
+    typed = "type 'VERIFY FULL ADDRESS': ".rjust(73) + "VERIFY FULL ADDRESS"
+    assert typed[79] == " "
+    text = harness.screen_text(_memory([typed[:80], typed[80:]]), 0, len(typed))
+    assert not text.endswith(typed) and harness.unwrapped(text).endswith(typed)
+    # The menu prompt keeps its line break, so an unwrapped line never matches it.
+    assert not harness.unwrapped("\nready > ").endswith(harness.MENU)
+
+
 def test_menu_prompt_requires_an_empty_input_line():
     shown = harness.screen_text(_memory(["10) policy", "> 7"]), 0, 82)
     typed = harness.screen_text(_memory(["10) policy", "> 7"]), 0, 83)
