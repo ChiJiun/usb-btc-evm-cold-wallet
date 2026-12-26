@@ -607,3 +607,106 @@ def test_lossless_http_evm_download_preserves_wei_and_sha256():
         server.shutdown()
         server.server_close()
         worker.join(5)
+
+
+def restarted_session():
+    """A new process after rebooting: same wallet file, no in-memory request."""
+    return session_with_wallet()
+
+
+def test_restart_resumes_exported_request_then_verifies_and_broadcasts():
+    before, _, _ = prepare_session()
+    exported, original = before.request_raw_json(), before.pending
+    signed = canonical(pack_envelope("evm-signed", sign_result(original["tx"])))
+
+    after, rpc = restarted_session()
+    with pytest.raises(ValueError, match="No unsigned request"):
+        after.accept_signed(signed)
+    resumed = after.resume(exported)
+    assert resumed["stage"] == "prepared" and resumed["tx_hash"] is None
+    assert resumed["tx"] == original["tx"] and resumed["digest"] == original["digest"]
+    assert after.request_raw_json() == exported
+    with pytest.raises(ValueError, match="verified signature"):
+        after.broadcast()
+    assert rpc.sent == []
+    assert after.accept_signed(signed)["stage"] == "verified"
+    assert after.broadcast()["stage"] == "broadcasted" and len(rpc.sent) == 1
+
+
+def test_resume_never_widens_what_a_signature_must_match():
+    before, _, _ = prepare_session()
+    tx = before.pending["tx"]
+    signed = canonical(sign_result(tx))
+    # A consistent but altered request file still cannot adopt the signature.
+    for change in ({"value": tx["value"] + 1}, {"nonce": tx["nonce"] + 1}, {"to": ADDRESS}):
+        after, _ = restarted_session()
+        after.resume(canonical(pack_envelope("evm-request", {**tx, **change})))
+        with pytest.raises(ValueError, match="differs"):
+            after.accept_signed(signed)
+    # Once the nonce has been used, the resumed old transaction cannot be sent.
+    after, rpc = restarted_session()
+    after.resume(before.request_raw_json())
+    after.accept_signed(signed)
+    rpc.nonce += 1
+    with pytest.raises(ValueError, match="Stale nonce"):
+        after.broadcast()
+    assert rpc.sent == []
+
+
+def test_resume_rejects_untrusted_files_and_wrong_session_state():
+    before, _, _ = prepare_session()
+    exported = before.request_raw_json()
+    with pytest.raises(ValueError, match="current request"):
+        before.resume(exported)
+    with pytest.raises(ValueError, match="watch-only"):
+        CompanionSession(FakeRpc()).resume(exported)
+    envelope, tx = decode_json(exported), before.pending["tx"]
+    tampered = copy.deepcopy(envelope)
+    tampered["payload"]["value"] += 1
+    bad = [
+        canonical(tampered), before.request_raw_json(legacy=True), b"[]", b"not json", exported[:-20],
+        canonical(pack_envelope("evm-signed", sign_result(tx))),
+        canonical(pack_envelope("watch-only", PUBLIC)),
+        canonical(pack_envelope("evm-request", {**tx, "accessList": []})),
+        canonical(pack_envelope("evm-request", {**tx, "data": ""})),
+    ]
+    after, _ = restarted_session()
+    for raw in bad:
+        with pytest.raises(ValueError):
+            after.resume(raw)
+        assert after.pending is None
+
+
+def test_http_resume_keeps_large_wei_as_decimal_string():
+    before, rpc = session_with_wallet()
+    rpc.balance = 10 ** 21
+    before.prepare(TO, "0.123456789123456789")
+    server, app, token = create_server(FakeRpc(), 0)
+    app.import_wallet(canonical(PUBLIC))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        port = server.server_port
+
+        def post(path, body, origin):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("POST", path, body=canonical(body), headers={
+                "Host": f"127.0.0.1:{port}", "X-Companion-Token": token,
+                "Origin": origin, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            result = response.status, json.loads(response.read())
+            conn.close()
+            return result
+
+        local = f"http://127.0.0.1:{port}"
+        body = {"raw": before.request_raw_json().decode()}
+        assert post("/api/resume", body, "https://evil.example")[0] == 403
+        assert post("/api/resume", {**body, "extra": 1}, local)[0] == 400
+        assert app.pending is None
+        status, result = post("/api/resume", body, local)
+        assert status == 200 and result["tx"]["value"] == "123456789123456789"
+        assert post("/api/resume", body, local)[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(5)

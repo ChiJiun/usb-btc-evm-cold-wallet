@@ -402,3 +402,119 @@ def test_btc_loopback_browser_api_full_flow_and_cross_origin_rejection():
         server.shutdown()
         server.server_close()
         worker.join(5)
+
+
+@pytest.mark.parametrize("sats,amount,has_change", [(150_000, "0.0005", True), (50_300, "0.0005", False)])
+def test_btc_restart_resumes_exported_request_then_verifies_and_broadcasts(sats, amount, has_change):
+    before, _ = companion(sats)
+    before.prepare(TARGET, amount)
+    exported, original = canonical(before.request_envelope()), before.pending_view()
+    assert (original["change_index"] is not None) is has_change
+    signed = canonical(sign_btc_psbt(ROOT, before.pending["psbt_base64"], TARGET, 50_000,
+                                     MAX_FEE_SATS, original["change_index"]))
+
+    after, rpc = companion(sats)
+    with pytest.raises(ValueError, match="No pending"):
+        after.accept_signed(signed)
+    resumed = after.resume(exported)
+    ignored = {"request_id"} if has_change else {"request_id", "fee_rate"}
+    assert {k: v for k, v in resumed.items() if k not in ignored} == {
+        k: v for k, v in original.items() if k not in ignored}
+    assert canonical(after.request_envelope()) == exported
+    with pytest.raises(ValueError, match="previously verified"):
+        after.broadcast()
+    assert rpc.sent == []
+    assert after.accept_signed(signed)["stage"] == "verified"
+    assert after.broadcast()["stage"] == "broadcasted" and len(rpc.sent) == 1
+
+
+def test_btc_resume_rejects_altered_or_foreign_requests():
+    before, _ = companion()
+    before.prepare(TARGET, "0.0005")
+    encoded = before.pending["psbt_base64"]
+
+    def altered(change):
+        parsed = psbt.PSBT.from_string(encoded)
+        change(parsed)
+        return canonical(pack_envelope("btc-request", parsed.to_base64()))
+
+    def swap_outputs(p):
+        p.outputs.reverse()
+
+    def foreign_change(p):
+        p.outputs[1].script_pubkey = script.address_to_scriptpubkey(btc_address(ROOT, 0, 2))
+
+    def excessive_fee(p):
+        p.outputs[1].value -= MAX_FEE_SATS
+
+    def dust_recipient(p):
+        p.outputs[0].value = 1
+
+    def other_fingerprint(p):
+        for derivation in p.inputs[0].bip32_derivations.values():
+            derivation.fingerprint = b"\x00" * 4
+
+    def other_path(p):
+        for derivation in p.inputs[0].bip32_derivations.values():
+            derivation.derivation[-1] = 1
+
+    def no_path(p):
+        p.inputs[0].bip32_derivations.clear()
+
+    def wrong_witness_value(p):
+        p.inputs[0].witness_utxo.value += 1
+
+    def no_previous(p):
+        p.inputs[0].non_witness_utxo = None
+
+    def locktime(p):
+        p.locktime = 1
+
+    def replaceable(p):
+        p.inputs[0].sequence = 0xFFFFFFFD
+
+    def extra_field(p):
+        p.unknown[b"\xfc\x01"] = b"x"
+
+    changes = (swap_outputs, foreign_change, excessive_fee, dust_recipient, other_fingerprint, other_path,
+               no_path, wrong_witness_value, no_previous, locktime, replaceable, extra_field)
+    assert altered(lambda p: None) == canonical(before.request_envelope())
+    after, _ = companion()
+    for change in changes:
+        raw = altered(change)
+        assert raw != canonical(before.request_envelope()), change.__name__
+        with pytest.raises(ValueError, match="not created by this Companion"):
+            after.resume(raw)
+        assert after.pending is None, change.__name__
+    signed = sign_btc_psbt(ROOT, encoded, TARGET, 50_000, MAX_FEE_SATS, 0)
+    for raw in (b"[]", b"not json", encoded.encode(), canonical(signed),
+                canonical(pack_envelope("btc-request", signed["signed_psbt_base64"]))):
+        with pytest.raises(ValueError):
+            after.resume(raw)
+        assert after.pending is None
+
+    exported = canonical(before.request_envelope())
+    with pytest.raises(ValueError, match="current BTC request"):
+        before.resume(exported)
+    with pytest.raises(ValueError, match="fingerprint"):
+        BitcoinCompanion(FakeEsplora()).resume(exported)
+    stranger = BitcoinCompanion(FakeEsplora())
+    stranger.import_wallet(watch_only(root_from_mnemonic("zoo " * 11 + "wrong"), 3))
+    with pytest.raises(ValueError, match="not created by this Companion"):
+        stranger.resume(exported)
+
+
+def test_btc_resumed_altered_recipient_cannot_adopt_existing_signature():
+    before, _ = companion()
+    before.prepare(TARGET, "0.0005")
+    signed = canonical(sign_btc_psbt(ROOT, before.pending["psbt_base64"], TARGET, 50_000, MAX_FEE_SATS, 0))
+    parsed = psbt.PSBT.from_string(before.pending["psbt_base64"])
+    parsed.outputs[0].script_pubkey = script.address_to_scriptpubkey(btc_address(ROOT, 0, 2))
+    after, _ = companion()
+    after.resume(canonical(pack_envelope("btc-request", parsed.to_base64())))
+    with pytest.raises(ValueError, match="does not match"):
+        after.accept_signed(signed)
+    forged = {**json.loads(signed), "recipient": btc_address(ROOT, 0, 2)}
+    with pytest.raises(ValueError):
+        after.accept_signed(canonical(forged))
+    assert after.pending["stage"] == "prepared"
