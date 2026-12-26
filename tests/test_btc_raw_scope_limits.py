@@ -1,13 +1,16 @@
 """PSBTv0 counts are bounded before embit transaction and PSBT allocation."""
 from __future__ import annotations
 
+import ast
 import base64
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from embit import psbt, script, transaction
 
-from usb_cold_wallet.btc import _read_psbt, _validate_raw_psbt
+from usb_cold_wallet.btc import _read_psbt
+from usb_cold_wallet.psbt_framing import parse_psbt_v0, validate_raw_psbt
 
 
 def _compact_size(value: int) -> bytes:
@@ -54,7 +57,7 @@ def test_unsupported_unsigned_counts_fail_before_any_embit_transaction_parse(
     with patch.object(transaction.Transaction, "parse",
                       side_effect=AssertionError("embit transaction parser was called")):
         with pytest.raises(ValueError, match=reason):
-            _validate_raw_psbt(raw)
+            validate_raw_psbt(raw)
 
 
 @pytest.mark.parametrize("input_count,output_count", [(1, 1), (20, 2)])
@@ -63,7 +66,7 @@ def test_supported_boundary_scope_maps_are_accepted(
 ) -> None:
     unsigned = _unsigned_tx(input_count, output_count)
     raw = _raw_psbt(unsigned, input_count, output_count)
-    assert _validate_raw_psbt(raw) == unsigned
+    assert validate_raw_psbt(raw) == unsigned
     parsed = _read_psbt(base64.b64encode(raw).decode("ascii"))
     assert len(parsed.inputs) == input_count
     assert len(parsed.outputs) == output_count
@@ -75,7 +78,7 @@ def test_supported_counts_still_require_complete_scope_maps(
 ) -> None:
     raw = _raw_psbt(_unsigned_tx(input_count, output_count))
     with pytest.raises(ValueError, match="Truncated PSBT"):
-        _validate_raw_psbt(raw)
+        validate_raw_psbt(raw)
 
 
 def test_noncanonical_unsigned_input_count_rejected_before_embit() -> None:
@@ -85,12 +88,12 @@ def test_noncanonical_unsigned_input_count_rejected_before_embit() -> None:
     with patch.object(transaction.Transaction, "parse",
                       side_effect=AssertionError("embit transaction parser was called")):
         with pytest.raises(ValueError, match="Non-canonical CompactSize"):
-            _validate_raw_psbt(_raw_psbt(mutated))
+            validate_raw_psbt(_raw_psbt(mutated))
 
 
 def test_raw_validation_enforces_size_without_parent_wrapper() -> None:
     with pytest.raises(ValueError, match="size limit"):
-        _validate_raw_psbt(b"psbt\xff" + b"x" * 200_000)
+        validate_raw_psbt(b"psbt\xff" + b"x" * 200_000)
 
 
 @pytest.mark.parametrize("scope,key_type", [("input", 0x16), ("output", 0x07)])
@@ -104,4 +107,53 @@ def test_taproot_leaf_count_is_rejected_before_embit_allocates(scope, key_type) 
             _read_psbt(base64.b64encode(raw).decode("ascii"))
     parse.assert_not_called()
     with pytest.raises(ValueError, match="Taproot"):
-        _validate_raw_psbt(raw)
+        validate_raw_psbt(raw)
+
+
+def _previous_tx(*, segwit: bool = False) -> bytes:
+    tx = transaction.Transaction.parse(_unsigned_tx(1, 1))
+    if segwit:
+        tx.vin[0].witness = script.Witness([b"\x01" * 71, b"\x02" * 33])
+    return tx.serialize()
+
+
+def _psbt_with_previous_tx(value: bytes) -> bytes:
+    return (_raw_psbt(_unsigned_tx(1, 1)) + b"\x01\x00" + _compact_size(len(value)) + value
+            + b"\x00\x00")
+
+
+@pytest.mark.parametrize("segwit", [False, True])
+def test_exact_previous_tx_is_accepted(segwit) -> None:
+    value = _previous_tx(segwit=segwit)
+    parsed = parse_psbt_v0(_psbt_with_previous_tx(value))
+    assert parsed.inputs[0].non_witness_utxo.serialize() == value
+
+
+@pytest.mark.parametrize("change", [
+    # A taproot field claiming 300 leaves, hidden inside the declared length.
+    lambda tx: tx + b"\x21\x16" + b"\x02" * 32 + b"\x03\xfd\x2c\x01",
+    lambda tx: tx + b"\x00",
+    lambda tx: tx[:-4],  # embit would take the locktime from the next fields
+    lambda tx: tx[:4] + b"\xfd\x01\x00" + tx[5:],  # non-canonical input count
+    lambda tx: b"",
+], ids=["hidden-taproot", "one-extra-byte", "no-locktime", "noncanonical-count", "empty"])
+def test_previous_tx_must_fill_its_declared_length_before_embit(change) -> None:
+    raw = _psbt_with_previous_tx(change(_previous_tx()))
+    with patch.object(psbt.PSBT, "read_from") as parse:
+        with pytest.raises(ValueError, match="previous transaction"):
+            parse_psbt_v0(raw)
+        with pytest.raises(ValueError, match="Malformed or unsupported"):
+            _read_psbt(base64.b64encode(raw).decode("ascii"))
+    parse.assert_not_called()
+
+
+def test_psbt_framing_is_the_only_way_into_the_embit_psbt_parser() -> None:
+    package = Path(__file__).resolve().parents[1] / "src" / "usb_cold_wallet"
+    parsers = {"parse", "read_from", "from_string", "from_base64"}
+    found = set()
+    for path in package.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Attribute) and node.attr in parsers
+                    and ast.unparse(node.value).split(".")[-1].startswith("PSBT")):
+                found.add(path.name)
+    assert found == {"psbt_framing.py"}

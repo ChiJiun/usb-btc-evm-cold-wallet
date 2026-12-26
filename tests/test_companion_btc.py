@@ -529,7 +529,15 @@ def _claims_huge_counts(raw):
     tx_length = len(psbt.PSBT.parse(raw).tx.serialize())
     assert raw[5:8] == b"\x01\x00" + bytes([tx_length])  # single-byte CompactSize
     first_input = 8 + tx_length + 1
-    return (raw[:5] + b"\x01\x04\x09\xff" + (2**32).to_bytes(8, "little") + raw[5:],
+    # Hide the same taproot field behind the previous transaction, which embit
+    # reads without honouring the declared length.
+    previous = psbt.PSBT.parse(raw).inputs[0].non_witness_utxo.serialize()
+    entry = b"\x01\x00" + bytes([len(previous)]) + previous
+    assert len(previous) + 39 < 0xFD and raw.count(entry) == 1
+    hidden = previous + b"\x21\x16" + leaves
+    return (raw.replace(entry, b"\x01\x00" + bytes([len(hidden)]) + hidden),
+            raw.replace(entry, b"\x01\x00" + bytes([len(previous) - 4]) + previous[:-4]),
+            raw[:5] + b"\x01\x04\x09\xff" + (2**32).to_bytes(8, "little") + raw[5:],
             raw[:first_input] + b"\x21\x16" + leaves + raw[first_input:],
             raw[:-1] + b"\x21\x07" + leaves + raw[-1:])
 
