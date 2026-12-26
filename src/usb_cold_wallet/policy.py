@@ -226,7 +226,12 @@ def _key(password: str, salt: bytes) -> bytes:
 
 
 def save_profile(path: Path, profile: dict, root, password: str, *, replace: bool = False,
-                 expected_sha256: str | None = None) -> None:
+                 expected_sha256: str | None = None, announce=None) -> str:
+    """Encrypt and publish the profile; return the SHA-256 of the written bytes.
+
+    ``announce`` receives that SHA-256 just before publication, so an interrupted
+    or failed save never leaves the operator without the new value.
+    """
     validate_profile(profile, root)
     path = Path(path)
     if path.is_symlink() or (path.exists() and not replace):
@@ -240,6 +245,7 @@ def save_profile(path: Path, profile: dict, root, password: str, *, replace: boo
     content = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
     if len(content) > MAX_FILE_BYTES:
         raise ValueError("Policy file too large")
+    digest = hashlib.sha256(content).hexdigest()
     # Pin the parent directory: a symlink swap of its path must not redirect
     # the write to another directory. Never stage policy plaintext.
     from .vault import _atomic_rename_noreplace
@@ -310,10 +316,14 @@ def save_profile(path: Path, profile: dict, root, password: str, *, replace: boo
             # The operator must independently record the new trusted hash
             # after this successful durable publication. This is NOT a
             # hardware-backed monotonic rollback counter.
+            if announce is not None:
+                announce(digest)
             os.replace(stage, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
         else:
             if expected_sha256 is not None:
                 raise ValueError("Expected SHA-256 is only valid for replacement")
+            if announce is not None:
+                announce(digest)
             _atomic_rename_noreplace(parent_fd, stage, path.name)
         # Name-based rename is susceptible to a compromised same-UID writer.
         # Verify the published entry STILL refers to the inode we encrypted
@@ -344,6 +354,7 @@ def save_profile(path: Path, profile: dict, root, password: str, *, replace: boo
                 # treated as approved policy files.
                 pass
         os.close(parent_fd)
+    return digest
 
 
 def _strict_json(raw: bytes):

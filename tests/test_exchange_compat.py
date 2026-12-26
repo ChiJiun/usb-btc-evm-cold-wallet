@@ -54,7 +54,7 @@ def test_cli_signs_issue5_evm_request_envelope(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_wallet_root", lambda args: root)
     monkeypatch.setattr(cli, "_approve", lambda phrase: None)
     password = "public-test-only-policy-passphrase"
-    monkeypatch.setattr(cli, "_password", lambda: password)
+    monkeypatch.setattr(cli, "_password", lambda **_kwargs: password)
     policy = tmp_path / "unused.vault.policy"
     save_profile(policy, default_profile(root), root, password)
     paper_anchor = hashlib.sha256(policy.read_bytes()).hexdigest()

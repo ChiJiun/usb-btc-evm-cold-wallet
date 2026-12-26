@@ -82,6 +82,9 @@
         <div class="step"><span>05</span> 匯入已簽結果</div>
         <h2>離線簽章驗證</h2>
         <p>重新解析 <code>signed raw transaction</code> 並核對帳戶、鏈、Nonce、收款人、金額、Gas 與 Data；任何欄位不符禁止廣播。</p>
+        <label for="evmResumeFile">重新開機後，先重新載入原本的待簽交換檔（sepolia-unsigned-….json）</label>
+        <input id="evmResumeFile" type="file" accept=".json,application/json">
+        <button id="evmResumeBtn" class="secondary" type="button" disabled>恢復待簽交易</button>
         <label for="signedFile">選擇離線簽章檔</label>
         <input id="signedFile" type="file" accept=".json,application/json">
         <button id="verifyBtn" type="button" disabled>驗證離線簽章</button>
@@ -147,6 +150,9 @@
           <button id="btcLegacyBtn" class="secondary advanced-control" type="button" disabled hidden>下載舊版 PSBT（進階）</button>
         </div>
         <p class="fine">正常操作請使用 USB-B 交換檔；離線 GUI 會顯示完整交易與政策核對。跨開機自動偵測由 Issue #37 驗收。</p>
+        <label for="btcResumeFile">重新開機後，先重新載入原本的待簽交換檔（bitcoin-testnet-unsigned-….json）</label>
+        <input id="btcResumeFile" type="file" accept=".json,application/json">
+        <button id="btcResumeBtn" class="secondary" type="button" disabled>恢復待簽 BTC 交易</button>
         <label for="btcSignedFile">選擇離線輸出的簽章 JSON</label>
         <input id="btcSignedFile" type="file" accept=".json,application/json">
         <button id="btcVerifyBtn" type="button" disabled>驗證簽署 PSBT</button>

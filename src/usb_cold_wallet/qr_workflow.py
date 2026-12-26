@@ -5,13 +5,14 @@ recipient and amount are always supplied independently to the offline signer.
 """
 import base64
 import re
-from embit import ec, psbt, script, transaction
+from embit import ec, script, transaction
 
 from .btc import review_btc_psbt, sign_btc_psbt
 from .evm import (review_evm_transaction, sign_evm, decode_signed_eip1559,
                   review_signed_evm_transaction)
 from .keys import evm_account
 from .policy import enforce_review_policy
+from .psbt_framing import parse_psbt_v0
 from .qr_session import QRSession, _check, REQUEST_KEYS, make_request, make_response
 
 
@@ -132,8 +133,8 @@ def verify_btc_response(request, response, *, session=None):
             signed = signed_response["payload"]
             if data.get("kind") != "btc" or signed.get("network") != "bitcoin-testnet":
                 return False
-            initial = psbt.PSBT.parse(base64.b64decode(data["psbt"], validate=True))
-            final = psbt.PSBT.parse(base64.b64decode(signed["signed_psbt_base64"], validate=True))
+            initial = parse_psbt_v0(base64.b64decode(data["psbt"], validate=True))
+            final = parse_psbt_v0(base64.b64decode(signed["signed_psbt_base64"], validate=True))
             if initial.tx.serialize() != final.tx.serialize() or len(final.inputs) != len(initial.inputs):
                 return False
             if signed.get("recipient") != data["recipient"] or signed.get("amount_sats") != data["amount_sats"]:

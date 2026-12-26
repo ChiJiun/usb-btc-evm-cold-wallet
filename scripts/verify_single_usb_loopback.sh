@@ -75,7 +75,7 @@ test -f "$TMP/boot/bzImage"
 test -d "$TMP/transfer/COMPANION"
 test -d "$TMP/transfer/TRANSACTIONS"
 test -f "$TMP/transfer/COMPANION/README.txt"
-test ! -e "$TMP/transfer/COMPANION/usb-cold-companion.exe" || {
+test ! -e "$TMP/transfer/COMPANION/USBColdCompanion.exe" || {
     echo "ERROR: unverified Windows executable unexpectedly embedded by base image build" >&2
     exit 1
 }

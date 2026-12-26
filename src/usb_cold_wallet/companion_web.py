@@ -115,7 +115,7 @@ def handler_for(session: CompanionSession, btc_session: BitcoinCompanion, token:
         def _json(self, data, status=200):
             # UI-only integer representation: JavaScript Numbers cannot preserve
             # EVM 256-bit Wei. Keep exchange envelopes as original JSON integers.
-            if self.path in ("/api/wallet", "/api/prepare", "/api/accept",
+            if self.path in ("/api/wallet", "/api/prepare", "/api/resume", "/api/accept",
                              "/api/broadcast", "/api/status") and isinstance(data, dict):
                 data = dict(data)
                 if isinstance(data.get("pending"), dict):
@@ -217,6 +217,11 @@ def handler_for(session: CompanionSession, btc_session: BitcoinCompanion, token:
                     if set(data) != {"recipient", "amount_eth", "max_fee_gwei"}:
                         raise ValueError("Invalid transfer form fields")
                     result = session.prepare(**data)
+                elif self.path in ("/api/resume", "/api/btc/resume"):
+                    if set(data) != {"raw"} or not isinstance(data["raw"], str):
+                        raise ValueError("Expected the original unsigned request file")
+                    target = session if self.path == "/api/resume" else btc_session
+                    result = target.resume(data["raw"].encode("utf-8"))
                 elif self.path == "/api/accept":
                     if set(data) != {"raw"} or not isinstance(data["raw"], str):
                         raise ValueError("Expected signed file")
