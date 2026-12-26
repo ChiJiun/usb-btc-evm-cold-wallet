@@ -110,7 +110,7 @@ jobs:
           (cd build/output/images && sha256sum usb-cold-wallet.img bzImage) > build/reproducibility/run-${{ matrix.run }}.sha256
 
       - name: Upload independent build SHA-256 evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-usb-clean-hashes-${{ matrix.run }}
           path: build/reproducibility/run-${{ matrix.run }}.sha256
@@ -119,7 +119,7 @@ jobs:
 
       - name: Stage exact image and kernel for boot verification
         if: matrix.run == 2
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: UNVERIFIED-live-usb-selected-clean-image
           path: |
@@ -249,7 +249,7 @@ jobs:
           test "$expected" = "$(sed -n 's/^image_sha256=//p' "$ARTIFACT_DIR/ARTIFACT-MANIFEST.txt")"
 
       - name: Upload verified testnet-only boot image (NOT A RELEASE)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: testnet-only-NOT-A-RELEASE-usb-cold-wallet
           path: build/verified-artifact/
@@ -259,7 +259,7 @@ jobs:
 
       - name: Upload bounded UEFI failure diagnostics (test image only)
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-usb-uefi-failure
           path: build/reproducibility/uefi-smoke.log
@@ -268,7 +268,7 @@ jobs:
 
       - name: Upload SHA-256 evidence (no wallet secrets or images)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-usb-build-hashes
           path: build/reproducibility/*.sha256
