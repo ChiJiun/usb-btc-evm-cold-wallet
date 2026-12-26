@@ -1,0 +1,24 @@
+{
+  "written_with": "cryptography 50.0.2",
+  "vault": {
+    "format": "usb-btc-evm-cold-wallet",
+    "version": 1,
+    "kdf": {
+      "name": "scrypt",
+      "n": 131072,
+      "r": 8,
+      "p": 1,
+      "salt": "zhhGS3iHHPQfJPc9Kx9vyw=="
+    },
+    "cipher": "AES-256-GCM",
+    "nonce": "zLY3UsBrBU32ud0D",
+    "ciphertext": "xvxR7zD4GqnIlMQ0VSfNH4XM8nYxoLDCVk1LhQar/xX9bxnWajWVKsrOU1T7935c7qeaFoOvqSUs6CNq++VTnlrv4HncuC92Nag59lwSzm4KdoD1JnGARtdx4RGs5u1BLt+/vc6nR1r641YjKQ=="
+  },
+  "policy": {
+    "format": "usb-cold-wallet-policy",
+    "version": 1,
+    "salt": "96yEBVviioPw8H1Tx9ouPA==",
+    "nonce": "e97FpeWqD/tYS5V1",
+    "ciphertext": "IWuWuA6ZgmqyGhkE92OfJxEZGFYea62xw65l1WHF0IPbeFfdiiFeJcOVnAHKmxa56StJx7ZZJvSEB7GgcrjV2+GiscrwrJYwJcMhSpkG0rysdlye2/j0jUNQXeYyJvZRTYWHgeDpzvfMgHtcKCmUwOgeL1IronPgvMoS5o6PP8AiWhWFRkZi/kH67aajGiet+YZKccPTGUmu8BZlka+hSWATTlekbuTrUWaEDXu8oC4kH3l2DXWTbCmXcChglsTKcOk3ZS5g2wL5qlMi7M/ErZ72plCiF9VgOdJ8png0rynWIWmjZ/suPCcwkhx9+Cr9Z8sLQz+gMGdTju2ev3fimPNHycKKp1Dp9ITTZpO9XVKluSK32yMSrcWhdrXj4mV3fS4MhaY9y2ZVgixhGE06ODWVGDZlYvijYOrbqFgoFA=="
+  }
+}
