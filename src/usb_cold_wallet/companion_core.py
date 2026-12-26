@@ -63,7 +63,7 @@ def decode_json(data: bytes):
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=_unique_pairs,
                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Non-finite JSON")))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid JSON") from exc
 
 
@@ -307,6 +307,26 @@ class CompanionSession:
                             "tx": tx, "stage": "prepared", "envelope": envelope}
             return {"pending": self.pending_view(), "envelope": envelope,
                     "max_fee_wei": str(fee * 21000), "max_total_wei": str(max_total)}
+
+    def resume(self, raw: bytes):
+        """Rebuild the pending intent from this app's own exported request file.
+
+        Rebooting into the offline signer always ends this process. The file is
+        untrusted: resuming grants nothing, because a signature must still match
+        every field, the wallet's signer and the current pending nonce.
+        """
+        with self.lock:
+            if self.wallet is None:
+                raise ValueError("Import a PUBLIC watch-only export first")
+            if self.pending is not None:
+                raise ValueError("Cancel or finish the current request before resuming another")
+            payload = unpack_envelope(decode_json(raw), "evm-request")
+            if set(payload) != set(TX_FIELDS) or payload["data"] != "0x":
+                raise ValueError("Request file was not created by this Companion")
+            tx = {key: payload[key] for key in TX_FIELDS}
+            self.pending = {"request_id": secrets.token_hex(16), "digest": hashlib.sha256(canonical(tx)).hexdigest(),
+                            "tx": tx, "stage": "prepared", "envelope": pack_envelope("evm-request", tx)}
+            return self.pending_view()
 
     def request_envelope(self):
         with self.lock:

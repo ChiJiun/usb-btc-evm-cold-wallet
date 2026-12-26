@@ -3,7 +3,7 @@
 Run:
   python tools/fuzz_btc_psbt.py --seconds 30 --seed 20261121
 
-Uses stdlib tracing to retain inputs with previously unseen lines of btc.py.
+Uses stdlib tracing to retain inputs with previously unseen lines of btc.py and psbt_framing.py.
 Every campaign first proves the unmodified valid fixture passes both parsing and
 wallet review. Separate parser/policy counters prevent line coverage from being
 mistaken for successful security-policy execution.
@@ -43,7 +43,7 @@ class CaseTimeout(BaseException):
 
 @dataclass(frozen=True)
 class Observation:
-    coverage: frozenset[int]
+    coverage: frozenset[tuple[str, int]]
     parser_accepted: bool
     policy_accepted: bool
 
@@ -71,11 +71,12 @@ def mutate(data: bytes, rng: random.Random) -> bytes:
 
 def execute(raw: bytes) -> Observation:
     """Trace parser and policy separately; normalize only deliberate ValueError denials."""
-    coverage: set[int] = set()
+    coverage: set[tuple[str, int]] = set()
 
     def tracer(frame, event, arg):
-        if event == "line" and frame.f_code.co_filename.endswith("/usb_cold_wallet/btc.py"):
-            coverage.add(frame.f_lineno)
+        if event == "line" and frame.f_code.co_filename.endswith(
+                ("/usb_cold_wallet/btc.py", "/usb_cold_wallet/psbt_framing.py")):
+            coverage.add((frame.f_code.co_filename, frame.f_lineno))
         return tracer
 
     previous_trace = sys.gettrace()
@@ -135,7 +136,7 @@ def main() -> int:
     original_alarm_handler = signal.getsignal(signal.SIGALRM) if has_timer else None
     rng = random.Random(args.seed)
     corpus = initial_corpus()
-    explored: set[int] = set()
+    explored: set[tuple[str, int]] = set()
     crashes = 0
     cases = 0
     metrics = {

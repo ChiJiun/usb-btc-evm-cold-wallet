@@ -23,6 +23,7 @@ from embit import bip32, ec, networks, psbt, script, transaction
 
 from .companion_core import (canonical, decode_json, pack_envelope,
                              unpack_envelope, MAX_EXCHANGE_BYTES)
+from .psbt_framing import parse_psbt_v0
 
 NETWORK = networks.NETWORKS["test"]
 MAX_INPUTS = 20
@@ -261,6 +262,33 @@ class BitcoinCompanion:
                 return index
         raise ValueError("Change gap exhausted; re-export wallet with extended history support")
 
+    def _build_psbt(self, picked, previous_transactions, outputs):
+        """Build the one canonical unsigned PSBT for already selected coins."""
+        vins = [transaction.TransactionInput(bytes.fromhex(item["txid"]), item["vout"],
+                sequence=0xFFFFFFFF) for item in picked]
+        unsigned = transaction.Transaction(version=2, vin=vins, vout=outputs, locktime=0)
+        p = psbt.PSBT(unsigned)
+        p.unknown = {}
+        fp = bytes.fromhex(self.wallet["master_fingerprint"])
+        for idx, (item, previous) in enumerate(zip(picked, previous_transactions, strict=True)):
+            if item["vout"] >= len(previous.vout):
+                raise ValueError("Referenced previous output does not exist")
+            prevout = previous.vout[item["vout"]]
+            expected_script = script.address_to_scriptpubkey(item["address"])
+            if prevout.value != item["sats"] or prevout.script_pubkey.data != expected_script.data:
+                raise ValueError("Esplora UTXO value/script mismatches original transaction")
+            scope = p.inputs[idx]
+            scope.unknown = {}
+            scope.non_witness_utxo = previous
+            scope.witness_utxo = prevout
+            derived = self._account().derive(f"{item['branch']}/{item['index']}").key
+            path = [84 | HARDENED, 1 | HARDENED, 0 | HARDENED,
+                    item["branch"], item["index"]]
+            scope.bip32_derivations[derived] = psbt.DerivationPath(fp, path)
+        for scope in p.outputs:
+            scope.unknown = {}
+        return p
+
     def prepare(self, recipient: str, amount_btc: str, max_fee_sats: int = MAX_FEE_SATS,
                 fee_rate_sat_vb: int | None = None):
         with self.lock:
@@ -321,30 +349,7 @@ class BitcoinCompanion:
             # sum or change policy contradicts original recipient intent.
             if sum(out.value for out in outputs) + fee != total:
                 raise ValueError("Coin selection fee invariant violated")
-            vins = [transaction.TransactionInput(bytes.fromhex(item["txid"]), item["vout"],
-                    sequence=0xFFFFFFFF) for item in picked]
-            unsigned = transaction.Transaction(version=2, vin=vins, vout=outputs, locktime=0)
-            p = psbt.PSBT(unsigned)
-            p.unknown = {}
-            fp = bytes.fromhex(self.wallet["master_fingerprint"])
-            for idx, item in enumerate(picked):
-                previous = self.api.previous(item["txid"])
-                if item["vout"] >= len(previous.vout):
-                    raise ValueError("Referenced previous output does not exist")
-                prevout = previous.vout[item["vout"]]
-                expected_script = script.address_to_scriptpubkey(item["address"])
-                if prevout.value != item["sats"] or prevout.script_pubkey.data != expected_script.data:
-                    raise ValueError("Esplora UTXO value/script mismatches original transaction")
-                scope = p.inputs[idx]
-                scope.unknown = {}
-                scope.non_witness_utxo = previous
-                scope.witness_utxo = prevout
-                derived = self._account().derive(f"{item['branch']}/{item['index']}").key
-                path = [84 | HARDENED, 1 | HARDENED, 0 | HARDENED,
-                        item["branch"], item["index"]]
-                scope.bip32_derivations[derived] = psbt.DerivationPath(fp, path)
-            for scope in p.outputs:
-                scope.unknown = {}
+            p = self._build_psbt(picked, [self.api.previous(item["txid"]) for item in picked], outputs)
             encoded = p.to_base64()
             if len(encoded) > 180_000:
                 raise ValueError("PSBT too large for bounded transport")
@@ -357,6 +362,64 @@ class BitcoinCompanion:
                 "change_index": change_index if change >= DUST else None,
                 "input_count": len(picked), "unsigned": p}
             return {"pending": self.pending_view(), "envelope": pack_envelope("btc-request", encoded)}
+
+    def resume(self, raw: bytes):
+        """Rebuild the pending intent from this app's own exported request file.
+
+        The file is untrusted. Its facts are re-derived from the imported public
+        account and the PSBT is rebuilt; anything not byte-identical is refused.
+        Resuming grants nothing: the signed PSBT must still match exactly.
+        """
+        with self.lock:
+            if self.wallet is None or self.wallet.get("master_fingerprint") is None:
+                raise ValueError("Import a public wallet with master fingerprint first")
+            if self.pending is not None:
+                raise ValueError("Cancel or finish the current BTC request before resuming another")
+            encoded = unpack_envelope(decode_json(raw), "btc-request")
+            scan = {0: len(self.wallet["receive_addresses"]), 1: SCAN_GAP}
+            try:
+                original = base64.b64decode(encoded, validate=True)
+                parsed = parse_psbt_v0(original)
+                vins, vouts = parsed.tx.vin, parsed.tx.vout
+                picked, previous_transactions = [], []
+                for vin, scope in zip(vins, parsed.inputs, strict=True):
+                    (derivation,) = scope.bip32_derivations.values()
+                    branch, index = derivation.derivation[-2:]
+                    previous = scope.non_witness_utxo
+                    if branch not in scan or not 0 <= index < scan[branch] or previous.txid() != vin.txid:
+                        raise ValueError("Input is outside this wallet")
+                    picked.append({"txid": vin.txid.hex(), "vout": vin.vout,
+                                   "sats": previous.vout[vin.vout].value, "branch": branch,
+                                   "index": index, "address": self._address(branch, index)})
+                    previous_transactions.append(previous)
+                if len({(item["txid"], item["vout"]) for item in picked}) != len(picked):
+                    raise ValueError("Duplicate input")
+                rebuilt = self._build_psbt(picked, previous_transactions, [
+                    transaction.TransactionOutput(out.value, script.Script(out.script_pubkey.data))
+                    for out in vouts])
+                if rebuilt.serialize() != original:
+                    raise ValueError("Not the canonical Companion PSBT")
+                recipient = vouts[0].script_pubkey.address(NETWORK)
+                checked_recipient(recipient)
+                change_index = None
+                if len(vouts) == 2:
+                    change_index = next((index for index in range(SCAN_GAP) if vouts[1].script_pubkey.data
+                        == script.address_to_scriptpubkey(self._address(1, index)).data), None)
+                    if change_index is None or vouts[0].script_pubkey.data == vouts[1].script_pubkey.data:
+                        raise ValueError("Second output is not this wallet's change")
+                fee = sum(item["sats"] for item in picked) - sum(out.value for out in vouts)
+                if any(out.value < DUST for out in vouts) or not 0 < fee <= MAX_FEE_SATS:
+                    raise ValueError("Amount or fee outside allowed range")
+            except Exception as exc:
+                raise ValueError("Request file was not created by this Companion for this wallet") from exc
+            self.pending = {"stage": "prepared", "request_id": secrets.token_hex(16),
+                "digest": hashlib.sha256(original).hexdigest(), "psbt_base64": encoded,
+                "recipient": recipient, "amount_sats": vouts[0].value, "fee_sats": fee,
+                # Same size estimate as prepare(); the chosen rate is not in the PSBT.
+                "fee_rate": fee // (12 + 70 * len(picked) + 32 * len(vouts)),
+                "change_sats": vouts[1].value if len(vouts) == 2 else 0,
+                "change_index": change_index, "input_count": len(picked), "unsigned": rebuilt}
+            return self.pending_view()
 
     def request_envelope(self):
         with self.lock:
@@ -390,7 +453,7 @@ class BitcoinCompanion:
                 raise ValueError("Invalid signed PSBT size")
             try:
                 raw_psbt = base64.b64decode(b64, validate=True)
-                signed = psbt.PSBT.parse(raw_psbt)
+                signed = parse_psbt_v0(raw_psbt)
                 if signed.serialize() != raw_psbt:
                     raise ValueError("Signed PSBT is non-canonical or contains extra bytes")
             except Exception as exc:

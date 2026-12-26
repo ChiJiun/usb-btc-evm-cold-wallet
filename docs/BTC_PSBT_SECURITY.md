@@ -81,7 +81,7 @@ a Bitcoin Core/Sparrow independently generated fixture.
 The coverage-guided `tools/fuzz_btc_psbt.py` mutates a public PSBT seed with
 byte flips, splices, inserts/deletions and hostile CompactSize-like bytes.
 It retains inputs exposing previously unseen Python lines in `btc.py` and
-exercises `_read_psbt` plus the wallet-specific offline review policy. Every
+`psbt_framing.py`, and exercises `_read_psbt` plus the wallet-specific offline review policy. Every
 campaign **first executes the unmodified public valid PSBT** and fails if its
 full offline review is rejected. Additional parse-valid policy-denial seeds
 exercise unsupported `SIGHASH` types and unexpected input metadata. The JSON report separately
