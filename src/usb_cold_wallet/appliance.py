@@ -493,15 +493,16 @@ def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
             and p.name.lower() != WATCH_ONLY_EXPORT and not p.name.lower().endswith(SIGNED_SUFFIX)
         )
         # A hostile name could carry escape codes that repaint this screen, or
-        # wrap onto the next row and pose as another entry.
-        shown = [p for p in files if p.name.isprintable()
+        # wrap onto the next row and pose as another entry. Full-width characters
+        # take two columns, so only ASCII makes the length limit a column limit.
+        shown = [p for p in files if p.name.isascii() and p.name.isprintable()
                  and len(p.relative_to(TRANSFER).as_posix()) <= MAX_SHOWN_NAME]
         unsafe, files = len(files) - len(shown), shown
     except OSError:
         print("TX_TRANSFER could not be read; operation cancelled.")
         return None
     if unsafe:
-        print(f"Ignored {unsafe} file(s) with an unsafe or overlong name.")
+        print(f"Ignored {unsafe} file(s) whose name is too long or not plain ASCII.")
     if not files:
         print(f"No matching transfer file ({', '.join(suffixes)}) found.")
         return None

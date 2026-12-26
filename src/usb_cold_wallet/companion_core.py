@@ -12,6 +12,7 @@ import re
 import secrets
 import threading
 from decimal import Decimal, InvalidOperation
+from http.client import HTTPException
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -189,7 +190,7 @@ class JsonRpc:
                 raw = response.read(MAX_RPC_BYTES + 1)
         except HTTPError as exc:
             raise ValueError(f"RPC HTTP error ({exc.code})") from None
-        except (URLError, TimeoutError, OSError) as exc:
+        except (URLError, TimeoutError, OSError, HTTPException) as exc:
             raise ValueError("RPC unavailable or timed out; no transaction was automatically retried") from None
         if len(raw) > MAX_RPC_BYTES:
             raise ValueError("RPC response exceeds size limit")

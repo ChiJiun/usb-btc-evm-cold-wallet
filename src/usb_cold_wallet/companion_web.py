@@ -266,6 +266,8 @@ def handler_for(session: CompanionSession, btc_session: BitcoinCompanion, token:
                 self._json(result)
             except (UnicodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
                 self._json({"error": str(exc)}, 400)
+            except RecursionError:
+                self._json({"error": "JSON is nested too deeply"}, 400)
 
         @staticmethod
         def _unique(pairs):

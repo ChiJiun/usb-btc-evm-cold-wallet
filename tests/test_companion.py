@@ -711,3 +711,38 @@ def test_http_resume_keeps_large_wei_as_decimal_string():
         server.shutdown()
         server.server_close()
         worker.join(5)
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b"{"), http.client.BadStatusLine("x"),
+                                   http.client.LineTooLong("header line")])
+def test_broken_http_replies_are_ordinary_rejections(monkeypatch, error):
+    import usb_cold_wallet.companion_core as core
+    from usb_cold_wallet.companion_btc import TestnetEsplora as Esplora
+
+    def broken(*_args, **_kwargs):
+        raise error
+    monkeypatch.setattr(core, "urlopen", broken)
+    with pytest.raises(ValueError, match="RPC unavailable"):
+        JsonRpc("https://localhost:8545").assert_sepolia()
+    api = Esplora()
+    monkeypatch.setattr(api._opener, "open", broken)
+    with pytest.raises(ValueError, match="Esplora unavailable"):
+        api.fee_rate()
+
+
+def test_deeply_nested_http_body_gets_an_error_reply():
+    server, _app, token = create_server(FakeRpc(), 0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        port = server.server_port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("POST", "/api/cancel", body=b"[" * 60_000, headers={
+            "Host": f"127.0.0.1:{port}", "X-Companion-Token": token,
+            "Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"})
+        response = conn.getresponse()
+        assert response.status == 400 and "nested" in json.loads(response.read())["error"]
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()

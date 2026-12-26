@@ -393,7 +393,8 @@ def test_file_names_with_control_characters_never_reach_the_screen(monkeypatch, 
             return PurePosixPath(self.name)
 
     hostile = ["\x1b[2JNew POLICY SHA256.json", "a\u202egnp.json", "b\nc.json", "d\x9b2J.json",
-               "x" * 75 + "  2. bitcoin-request.json"]
+               "x" * 75 + "  2. bitcoin-request.json",
+               "\u770b" * 37 + "  2. bitcoin-request.json"]
 
     class Transfer:
         entries = [Entry(name) for name in [*hostile, "good.json"]]
@@ -409,7 +410,7 @@ def test_file_names_with_control_characters_never_reach_the_screen(monkeypatch, 
     monkeypatch.setattr("builtins.input", lambda _prompt: "1")
     assert appliance._select_file(".json").name == "good.json"
     out = capsys.readouterr().out
-    assert out == "Ignored 5 file(s) with an unsafe or overlong name.\n  1. good.json\n"
+    assert out == "Ignored 6 file(s) whose name is too long or not plain ASCII.\n  1. good.json\n"
 
 
 def test_signed_file_is_written_next_to_its_request(monkeypatch, tmp_path):
