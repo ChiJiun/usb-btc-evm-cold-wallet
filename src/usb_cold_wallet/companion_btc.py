@@ -15,6 +15,7 @@ import re
 import secrets
 import threading
 from decimal import Decimal, InvalidOperation
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -82,7 +83,7 @@ class TestnetEsplora:
             if exc.code == 404 and body is None:
                 return None
             raise ValueError(f"Esplora HTTP error {exc.code}; no automatic retry") from None
-        except (URLError, OSError, TimeoutError) as exc:
+        except (URLError, OSError, TimeoutError, HTTPException) as exc:
             raise ValueError("Esplora unavailable or timed out; no automatic retry") from None
         if len(result) > limit:
             raise ValueError("Esplora response too large")
