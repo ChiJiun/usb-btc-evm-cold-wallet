@@ -45,7 +45,7 @@ Runner 分鐘數以「每個 Job 無條件進位到分鐘」估算（公開 repo
 | [#51927135771](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/actions/runs/51927135771)（`d042db4`） | main push | 50.4 分鐘 | 42.7／37.8 | 5.0 | 95.5 |
 | [#51958409831](https://github.com/ChiJiun/usb-btc-evm-cold-wallet/actions/runs/51958409831)（`3b955b7`） | PR | 61.5 分鐘 | 43.0／54.0 | 5.3 | 112.1 |
 
-Runner 分鐘在這裡是各 Job 實際時間的總和，沒有進位到整數分鐘，和上表的算法不同。樣本仍只有三筆，不計算 p50／p90；wall-clock 仍由較慢的建置 Runner 決定。
+Runner 分鐘在這裡是各 Job 實際時間的總和，沒有進位到整數分鐘，和上表的算法不同。本文只列出三筆樣本，所以不計算 p50／p90；wall-clock 仍由較慢的建置 Runner 決定。
 
 ## 方案比較（推論：以上述實測 Step 時間推算，未實測者標示估算）
 

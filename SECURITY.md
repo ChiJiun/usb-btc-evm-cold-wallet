@@ -17,8 +17,8 @@ This repository is a research prototype and cannot claim any equivalent of comme
 
 - Only the current `main` branch is maintained. Older images and Companion builds receive no fixes; there is no automatic update, and the offline image never contacts a network.
 - Updating means verifying and flashing a new image, then restoring from paper. See `docs/USB_SETUP.md`, section 8.
-- If a build turns out to be unsafe, stop using that image and its Companion, keep the USB away from any host, and do not sign or broadcast with it. If the mnemonic may have been exposed, reflashing is not enough: create a new wallet on a trusted offline host and move the test funds there.
-- No public release exists yet. A published release must never be replaced in place; a withdrawn version is marked as withdrawn and superseded by a new version. See `docs/RELEASE_VERIFICATION.md`.
+- If a build turns out to be unsafe, stop using that image and its Companion, keep the USB away from any host, and do not sign or broadcast with it. If the mnemonic may have been exposed, reflashing is not enough: create a new wallet on a trusted offline host and move the test funds there. One USB holds one vault, so this needs a second USB.
+- No public release exists yet. A published release must never be replaced in place (see `docs/RELEASE_VERIFICATION.md`). If one has to be withdrawn, its notes must say so and a new version must supersede it; this step is manual and has not been exercised.
 
 **In-scope for later review:** transaction malleability, BIP32 path deception, PSBT parser denial-of-service, fee policy, memory handling, vault KDF parameter validation, USB malware, supply-chain attacks, malicious input JSON, recovery correctness.
 
