@@ -202,7 +202,7 @@ def test_cli_policy_cap_denial_precedes_approval(root, tmp_path, monkeypatch):
     p = set_limit(default_profile(root), root, "evm_max_fee_wei", 1)
     save_profile(tmp_path / "wallet.vault.policy", p, root, PASSWORD)
     monkeypatch.setattr(cli, "_wallet_root", lambda args: root)
-    monkeypatch.setattr(cli, "_password", lambda: PASSWORD)
+    monkeypatch.setattr(cli, "_password", lambda **_kwargs: PASSWORD)
     monkeypatch.setattr(cli, "sign_evm", lambda *a, **kw: pytest.fail("signing bypassed policy"))
     monkeypatch.setattr(cli, "_approve", lambda phrase: pytest.fail("approval offered on DENY"))
     import hashlib

@@ -151,7 +151,7 @@ jobs:
       - name: Install UEFI verification dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xz-utils
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf xz-utils mtools python3-venv
 
       - name: Download both independent clean-build digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -180,6 +180,16 @@ jobs:
 
       - name: Boot generated USB image using UEFI OVMF/QEMU (TCG)
         run: sh scripts/verify_uefi_boot.sh
+
+      # Drives a copy; the image packaged below stays byte-identical.
+      - name: Create a wallet and sign both testnet transactions inside the image
+        run: |
+          set -euo pipefail
+          # Hardware virtualization only shortens this step; QEMU falls back to TCG.
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          python3 -m venv build/guest-signing-venv
+          build/guest-signing-venv/bin/python -m pip install --require-hashes -r requirements/ci.lock
+          build/guest-signing-venv/bin/python scripts/verify_guest_signing.py
 
       # Publish only after both clean builds match AND the generated image
       # actually booted through OVMF with the startup security audit passing.

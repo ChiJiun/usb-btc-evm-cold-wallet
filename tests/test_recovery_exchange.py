@@ -194,7 +194,7 @@ def test_cli_approved_sepolia_envelope_signing_roundtrip(tmp_path, monkeypatch):
     inbound = tmp_path / "unsigned.json"
     outbound = tmp_path / "signed.json"
     write(inbound, "evm-request", tx)
-    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: PASSWORD if prompt.startswith("Vault") else "")
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: PASSWORD if prompt.startswith(("Vault", "Policy")) else "")
     challenges = []
     def approve(prompt):
         challenge = prompt.split("type '", 1)[1].split("'", 1)[0]
@@ -260,7 +260,7 @@ def test_cli_approved_btc_envelope_signing_roundtrip(tmp_path, monkeypatch):
     # Decode the fixture before putting it in the USB envelope.
     psbt.PSBT.from_base64(p.to_base64())
     write(inbound, "btc-request", p.to_base64())
-    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: PASSWORD if prompt.startswith("Vault") else "")
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: PASSWORD if prompt.startswith(("Vault", "Policy")) else "")
     def approve(prompt):
         return prompt.split("type '", 1)[1].split("'", 1)[0]
     monkeypatch.setattr("builtins.input", approve)

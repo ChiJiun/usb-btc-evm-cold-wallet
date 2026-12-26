@@ -15,7 +15,7 @@ OFFLINE_MODULES = frozenset((
     "transaction_state.py", "keys.py", "recovery.py", "vault.py",
     "policy.py", "gui.py", "review.py", "signer_session.py",
     "qr_session.py", "qr_workflow.py", "qr_cli.py",
-    "keystone_public.py", "gui_qr_bridge.py",
+    "keystone_public.py", "gui_qr_bridge.py", "psbt_framing.py",
 ))
 ONLINE_MODULES = frozenset((
     "companion_core.py", "companion_btc.py", "companion_web.py",
@@ -118,10 +118,10 @@ def classify_workloads(paths: list[str]) -> Workloads:
                     "cross_boot.py", "transaction_state.py", "policy.py",
                     "qr_cli.py", "qr_session.py", "qr_workflow.py",
                     "gui_qr_bridge.py", "gui.py", "review.py",
-                    "keystone_public.py",
+                    "keystone_public.py", "psbt_framing.py",
                 }:
                     add("qr", "native_qr", "windows", "snap")
-                if relative in {"btc.py", "keys.py", "cross_boot.py"}:
+                if relative in {"btc.py", "keys.py", "cross_boot.py", "psbt_framing.py"}:
                     add("btc_core", "btc_fuzz")
                 if relative in {"vault.py", "gui.py", "exchange.py",
                                 "cross_boot.py", "transaction_state.py",
