@@ -407,6 +407,7 @@ def _attended_poweroff() -> None:
         print("Poweroff requested but system is still running; retry option 6.", flush=True)
 
 
+CLEAR_SCREEN = "\033[H\033[2J\033[3J"
 PAUSE = "\nCopy anything you need, then press Enter to clear the screen: "
 
 
@@ -440,18 +441,22 @@ def _run_cli(arguments: list[str]) -> None:
         print("LOCKDOWN: live USB safety audit failed; operation cancelled.")
         return
     try:
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-m", "usb_cold_wallet.cli", "--vault", str(VAULT), *arguments],
             check=False,
             env={**os.environ, "USB_WALLET_APPLIANCE": "1"},
         )
+        if result.returncode < 0:
+            # Kernel messages are silenced, so this is the only explanation.
+            print(f"\nOPERATION ABORTED: wallet process killed (signal {-result.returncode}). "
+                  "Do not assume that anything was saved.")
         # The menu reprints a full page: without a pause a small screen loses
         # the policy SHA256, addresses or error.
         _discard_typeahead()
         input(PAUSE)
     finally:
         # Also when interrupted: a mnemonic may be on the screen.
-        print("\033[H\033[2J\033[3J", end="", flush=True)
+        print(CLEAR_SCREEN, end="", flush=True)
 
 
 WATCH_ONLY_EXPORT = "watch-only.json"
@@ -474,9 +479,14 @@ def _select_file(suffix: str | tuple[str, ...]) -> Path | None:
             if p.is_file() and p.name.lower().endswith(suffixes)
             and p.name.lower() != WATCH_ONLY_EXPORT and not p.name.lower().endswith(SIGNED_SUFFIX)
         )
+        # A hostile name could carry escape codes that repaint this screen.
+        unsafe = sum(not p.name.isprintable() for p in files)
+        files = [p for p in files if p.name.isprintable()]
     except OSError:
         print("TX_TRANSFER could not be read; operation cancelled.")
         return None
+    if unsafe:
+        print(f"Ignored {unsafe} file(s) with control characters in the name.")
     if not files:
         print(f"No matching transfer file ({', '.join(suffixes)}) found.")
         return None
@@ -653,6 +663,8 @@ def _sign_btc() -> None:
 def main() -> int:
     os.environ["HISTFILE"] = "/dev/null"
     _quiet_kernel_console()
+    # init restarts a killed console; its last screen may still show a mnemonic.
+    print(CLEAR_SCREEN, end="", flush=True)
     shutdown_requested = False
     normal_ready = False
     locked_ready = False

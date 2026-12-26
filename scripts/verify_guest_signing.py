@@ -355,7 +355,8 @@ def main():
             guest.finish("mismatched policy anchor")
             show_policy(guest, anchor)
             guest.unlock(policy=True)
-            guest.finish(anchor)
+            # The typed anchor is echoed too: require the line printed after decryption.
+            guest.finish(f"must never be trusted): {anchor}")
             sign_evm(guest, "sepolia-request.json", anchor, wei)
             guest.unlock(policy=True)
             guest.approve("UNVERIFIED RECIPIENT")

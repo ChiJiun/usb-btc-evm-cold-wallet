@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 from embit import networks, script
 
-from usb_cold_wallet import cli
+from usb_cold_wallet import cli, policy as policy_module
 from usb_cold_wallet.keys import root_from_mnemonic, btc_address
 from usb_cold_wallet.policy import (
     TransactionIntent, default_profile, decide, load_profile, normalize_address,
@@ -194,8 +194,8 @@ def test_missing_independent_anchor_rejected_before_unlock(tmp_path, monkeypatch
 
 def test_policy_cli_prints_exact_current_digest_for_independent_record(tmp_path, capsys):
     policy = tmp_path / "wallet.vault.policy"
-    save_profile(policy, default_profile(ROOT), ROOT, PASSWORD)
-    cli._print_anchor_for_independent_record(policy)
+    digest = save_profile(policy, default_profile(ROOT), ROOT, PASSWORD)
+    cli._print_anchor_for_independent_record(digest)
     printed = capsys.readouterr().out
     assert hashlib.sha256(policy.read_bytes()).hexdigest() in printed
     assert "record independently" in printed
@@ -248,3 +248,52 @@ def test_rolled_back_policy_cannot_be_shown_edited_or_reanchored(tmp_path, monke
         output = "".join(capsys.readouterr())
         assert hashlib.sha256(old).hexdigest() not in output and "POLICY SHA256" not in output
         assert policy.read_bytes() == old
+
+
+def _policy_cli(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "_wallet_root", lambda _args: ROOT)
+    monkeypatch.setattr(cli, "_password", lambda **_kwargs: PASSWORD)
+    monkeypatch.setattr(cli, "_approve", lambda _text: None)
+    policy = tmp_path / "wallet.vault.policy"
+    return policy, ["--vault", str(tmp_path / "wallet.vault"), "policy", "--file", str(policy)]
+
+
+def test_printed_anchor_is_never_taken_from_a_file_swapped_after_the_check(tmp_path, monkeypatch, capsys):
+    policy, prefix = _policy_cli(tmp_path, monkeypatch)
+    save_profile(policy, default_profile(ROOT), ROOT, PASSWORD)
+    old = policy.read_bytes()
+    stale = hashlib.sha256(old).hexdigest()
+    paper = save_profile(policy, set_limit(default_profile(ROOT), ROOT, "evm_max_value_wei", 1),
+                         ROOT, PASSWORD, replace=True, expected_sha256=stale)
+    assert paper == hashlib.sha256(policy.read_bytes()).hexdigest()
+
+    # Decryption happens after the only read; swap the file at that moment.
+    load = cli.load_policy_snapshot
+    monkeypatch.setattr(cli, "load_policy_snapshot",
+                        lambda *args: policy.write_bytes(old) and load(*args))
+    assert cli.main([*prefix, "--expected-policy-sha256", paper, "--action", "show"]) == 0
+    output = capsys.readouterr().out
+    assert f"trusted): {paper}" in output and stale not in output
+
+
+def test_new_anchor_is_shown_before_an_interrupted_publication(tmp_path, monkeypatch, capsys):
+    policy, prefix = _policy_cli(tmp_path, monkeypatch)
+    paper = save_profile(policy, default_profile(ROOT), ROOT, PASSWORD)
+    publish = policy_module.os.replace
+
+    def interrupted(*args, **kwargs):
+        publish(*args, **kwargs)
+        raise OSError("device vanished")
+
+    change = [*prefix, "--expected-policy-sha256", paper, "--action", "set-limit",
+              "--field", "evm_max_value_wei", "--value", "1"]
+    with monkeypatch.context() as patch:
+        patch.setattr(policy_module.os, "replace", interrupted)
+        assert cli.main(change) == 1
+    output = capsys.readouterr().out
+    current = hashlib.sha256(policy.read_bytes()).hexdigest()
+    assert current != paper and f"write this down: {current}" in output
+    assert "trusted): " not in output
+    # The documented recovery: only the value on disk is accepted.
+    for anchor, status in ((current, 0), (paper, 1)):
+        assert cli.main([*prefix, "--expected-policy-sha256", anchor, "--action", "show"]) == status

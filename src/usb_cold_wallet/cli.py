@@ -4,7 +4,6 @@ SHA-256 detects accidental changes; it does NOT authenticate a hostile USB.
 """
 import argparse
 import getpass
-import hashlib
 import json
 import os
 import signal
@@ -21,7 +20,7 @@ from .keystone_public import export_keystone_public
 from .policy import (
     default_profile, load_policy_snapshot, read_policy_snapshot,
     save_profile, set_limit, register_verified_address, normalize_address,
-    enforce_review_policy, _bounded_policy_read,
+    enforce_review_policy,
 )
 from .recovery import rehearsal, restore_paper_wallet
 from .signer_session import DEFAULT_IDLE_SECONDS
@@ -114,8 +113,14 @@ def _assert_offline_flags(args):
 
 
 
-def _print_anchor_for_independent_record(path: Path) -> None:
-    digest = hashlib.sha256(_bounded_policy_read(path)).hexdigest()
+def _announce_policy_anchor(digest: str) -> None:
+    """Shown before publication: afterwards an interruption could lose the value."""
+    print("Saving policy. Only if no final POLICY SHA256 appears below, also write this "
+          f"down: {digest}", flush=True)
+
+
+def _print_anchor_for_independent_record(digest: str) -> None:
+    # Never hash the file again: it could have been swapped since it was checked.
     print(f"POLICY SHA256 (record independently; old copies must never be trusted): {digest}")
 
 
@@ -144,10 +149,11 @@ def _manage_policy(args) -> int:
     if args.action == "init":
         profile = default_profile(root)
         _approve("CREATE OFFLINE POLICY")
-        save_profile(args.file, profile, root, password)
+        digest = save_profile(args.file, profile, root, password,
+                              announce=_announce_policy_anchor)
     else:
         # Enforce encrypted Policy compare-and-swap under the directory lock.
-        prior_sha256 = args.expected_policy_sha256
+        digest = prior_sha256 = args.expected_policy_sha256
         profile = load_policy_snapshot(snapshot, root, password)
         if args.action == "set-limit":
             if args.field is None or args.value is None:
@@ -155,8 +161,8 @@ def _manage_policy(args) -> int:
             profile = set_limit(profile, root, args.field, args.value)
             print(f"New limit {args.field}: {args.value}")
             _approve("CHANGE OFFLINE POLICY")
-            save_profile(args.file, profile, root, password, replace=True,
-                         expected_sha256=prior_sha256)
+            digest = save_profile(args.file, profile, root, password, replace=True,
+                                  expected_sha256=prior_sha256, announce=_announce_policy_anchor)
         elif args.action == "verify-address":
             if not (args.network and args.address and args.label):
                 raise ValueError("--network, --address and --label are required")
@@ -166,10 +172,10 @@ def _manage_policy(args) -> int:
             if _ask(input, "Re-enter full verified address: ").strip() != canonical:
                 raise ValueError("Full address did not match")
             profile = register_verified_address(profile, root, args.network, canonical, args.label)
-            save_profile(args.file, profile, root, password, replace=True,
-                         expected_sha256=prior_sha256)
+            digest = save_profile(args.file, profile, root, password, replace=True,
+                                  expected_sha256=prior_sha256, announce=_announce_policy_anchor)
     print(json.dumps(profile, indent=2, ensure_ascii=False))
-    _print_anchor_for_independent_record(args.file)
+    _print_anchor_for_independent_record(digest)
     return 0
 
 

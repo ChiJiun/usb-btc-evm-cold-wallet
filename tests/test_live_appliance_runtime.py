@@ -323,9 +323,18 @@ def test_unattended_prompt_expires_only_on_the_appliance(monkeypatch):
     assert cli._ask(lambda _prompt: "ok", "x> ") == "ok"
 
 
+@pytest.mark.parametrize("returncode,aborted", [(-9, True), (0, False), (1, False)])
+def test_killed_wallet_process_is_explained_to_the_operator(monkeypatch, capsys, returncode, aborted):
+    monkeypatch.setattr(appliance, "security_status", lambda: ["PASS: fixture"])
+    monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=returncode))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+    appliance._run_cli(["sign-evm"])
+    assert ("OPERATION ABORTED: wallet process killed (signal 9)" in capsys.readouterr().out) is aborted
+
+
 def test_interrupted_pause_still_clears_a_displayed_secret(monkeypatch, capsys):
     monkeypatch.setattr(appliance, "security_status", lambda: ["PASS: fixture"])
-    monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: None)
+    monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0))
     for error in (KeyboardInterrupt, EOFError):
         def interrupted(*_args, error=error, **_kwargs):
             raise error
@@ -339,7 +348,7 @@ def test_interrupted_pause_still_clears_a_displayed_secret(monkeypatch, capsys):
         with pytest.raises(error):
             appliance._run_cli(["init"])
         assert capsys.readouterr().out == "\033[H\033[2J\033[3J"
-        monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: None)
+        monkeypatch.setattr(appliance.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0))
 
 
 def test_console_silences_kernel_messages_before_the_first_prompt(monkeypatch, tmp_path):

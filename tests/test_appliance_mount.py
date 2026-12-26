@@ -1,5 +1,7 @@
 """Fail-closed checks for removable transaction transport and appliance routing."""
 import json
+from pathlib import PurePosixPath
+from types import SimpleNamespace
 
 import pytest
 
@@ -363,6 +365,40 @@ def test_file_selector_offers_requests_from_both_folders_only(monkeypatch, tmp_p
     out = capsys.readouterr().out
     assert selected.name in offered and "TRANSACTIONS/b.json" in out
     assert "watch-only" not in out and "signed" not in out and "  3." not in out
+
+
+def test_file_names_with_control_characters_never_reach_the_screen(monkeypatch, capsys):
+    """VFAT accepts names that repaint the console or reorder the shown text."""
+    class Entry:
+        def __init__(self, name):
+            self.name = name
+
+        def __lt__(self, other):
+            return self.name < other.name
+
+        def is_file(self):
+            return True
+
+        def relative_to(self, _root):
+            return PurePosixPath(self.name)
+
+    hostile = ["\x1b[2JNew POLICY SHA256.json", "a\u202egnp.json", "b\nc.json", "d\x9b2J.json"]
+
+    class Transfer:
+        entries = [Entry(name) for name in [*hostile, "good.json"]]
+
+        def __truediv__(self, _name):
+            return SimpleNamespace(is_dir=lambda: False)
+
+        def iterdir(self):
+            return iter(self.entries)
+
+    monkeypatch.setattr(appliance, "TRANSFER", Transfer())
+    monkeypatch.setattr(appliance, "mount_transfer", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "1")
+    assert appliance._select_file(".json").name == "good.json"
+    out = capsys.readouterr().out
+    assert out == "Ignored 4 file(s) with control characters in the name.\n  1. good.json\n"
 
 
 def test_signed_file_is_written_next_to_its_request(monkeypatch, tmp_path):

@@ -24,7 +24,7 @@ Windows 隱藏分割區只是避免誤觸，不是防寫；有管理員權限的
 
 1. 從同一個成功的 CI run 下載 `testnet-only-NOT-A-RELEASE-usb-cold-wallet` 與 `Windows-Portable-Companion-unsigned`，或依 [BUILD.md](BUILD.md) 自行建置。
 2. 核對 `usb-cold-wallet.img` 與 `USBColdCompanion.exe` 的 SHA-256。
-3. 映像是固定大小，**直接刷到較大的 USB 會因 GPT 備份表位置不符而被離線系統拒絕**。先依 USB 的實際位元組容量產生刷寫檔：
+3. 映像是固定大小，**直接刷到較大的 USB 會因 GPT 備份表位置不符而被離線系統拒絕**。先依 USB 的實際位元組容量產生刷寫檔。以下兩個指令都要在本專案的原始碼資料夾執行：
 
    ```powershell
    python -m scripts.prepare_usb_capacity_image usb-cold-wallet.img prepared.img --capacity-bytes 31457280000 --expected-sha256 <映像的 SHA-256>
@@ -47,7 +47,8 @@ Windows 隱藏分割區只是避免誤觸，不是防寫；有管理員權限的
 1. 完全關機，拔掉網路線與其他 USB 儲存裝置，從 UEFI 選單選這支 USB。
 2. 畫面會列出安全檢查。只要有一項 `FAIL`，系統就進入 lockdown，只能關機；請把畫面內容記下來再排查，不要繞過。
 3. 每個操作結束後畫面會停住，抄完需要的內容再按 Enter；按下後畫面會清空。
-4. 等待輸入超過 10 分鐘（抄寫或輸入助記詞時為 30 分鐘）會自動取消並鎖定錢包，重新選一次選項即可。
+4. 進入操作後，等待密碼、助記詞或確認文字超過 10 分鐘（抄寫或輸入助記詞時為 30 分鐘）會自動取消並鎖定錢包，重新選一次選項即可。
+5. 主選單、輸入收款地址等選單提問，以及操作結束後的停頓都**沒有時限**。建立錢包後助記詞會一直留在畫面上，抄完請立刻按 Enter，不要離開。
 
 依序操作：
 
